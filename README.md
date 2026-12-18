@@ -1,32 +1,24 @@
-# React + TypeScript + Vite
+# Backline
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+Terminal-style end-to-end encrypted messenger. Username and password only: no phone, no email.
 
-Currently, two official plugins are available:
+- Connect with anyone by exact username. Block with one command.
+- Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only.
+- Private keys never leave the device. No email means no recovery: lose the keys and the old chats are gone.
+- Safety numbers (`verify`) prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+## Setup
 
-## React Compiler
+1. Create a Supabase project. Turn **off** Authentication > Providers > Email > Confirm email.
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`.
+3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
+4. `npm install` then `npm run dev`.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+## Deploy (Vercel)
 
-## Expanding the Oxlint configuration
+Import the repo on vercel.com. Add the two env vars `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then deploy.
+The app only installs on a phone over HTTPS, so use the deployed address. Keys are tied to the address, so chats made on `localhost` stay on `localhost`.
 
-If you are developing a production application, we recommend enabling type-aware lint rules by installing `tsrs` and editing `.oxlintrc.json`:
+## Commands
 
-```json
-{
-  "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["react", "typescript", "oxc"],
-  "options": {
-    "typeAware": true
-  },
-  "rules": {
-    "react/rules-of-hooks": "error",
-    "react/only-export-components": ["warn", { "allowConstantExport": true }]
-  }
-}
-```
-
-See the [Oxlint rules documentation](https://oxc.rs/docs/guide/usage/linter/rules) for the full list of rules and categories.
+Type a username to connect. `help` lists everything: `ls`, `open`, `verify`, `block`, `keys`, `accepting on|off`. Inside a chat: `/vanish`, `/verify`, `/block`, `/exit`.

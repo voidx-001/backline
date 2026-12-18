@@ -68,3 +68,23 @@ export type Identity = { privateKey: CryptoKey; publicKey: string }
 
 export const loadIdentity = (uid: string) => idb<Identity | undefined>('readonly', (s) => s.get(uid))
 export const saveIdentity = (uid: string, id: Identity) => idb('readwrite', (s) => s.put(id, uid))
+
+// ---- safety numbers ----
+
+/** x.y of a public JWK string: same on every device, whatever the JSON key order. */
+export const canonicalKey = (jwk: string) => {
+  const j = JSON.parse(jwk) as { x: string; y: string }
+  return `${j.x}.${j.y}`
+}
+
+/** 60 digits (12 groups of 5), identical for both people. Compare them out loud. */
+export async function safetyNumber(mine: string, theirs: string): Promise<string> {
+  const [a, b] = [canonicalKey(mine), canonicalKey(theirs)].sort()
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-512', new TextEncoder().encode(`backline:${a}|${b}`)))
+  const groups: string[] = []
+  for (let i = 0; i < 12; i++) {
+    const n = ((hash[i * 4] << 24) | (hash[i * 4 + 1] << 16) | (hash[i * 4 + 2] << 8) | hash[i * 4 + 3]) >>> 0
+    groups.push(String(n % 100000).padStart(5, '0'))
+  }
+  return groups.join(' ')
+}

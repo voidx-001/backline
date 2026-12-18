@@ -1,5 +1,6 @@
 import { supabase } from './supabase'
 import { contactError } from './contacts'
+import { lastRead } from './local'
 import { decryptText, encryptText, generateIdentity, loadIdentity, saveIdentity, sharedKey, type Identity } from './crypto'
 
 export { contactError as chatError }
@@ -84,3 +85,9 @@ export async function sendEncrypted(conv: string, key: CryptoKey, text: string) 
 }
 
 export { sharedKey }
+
+export async function unreadCount(me: string, conv: string) {
+  const { count } = await supabase.from('messages').select('id', { count: 'exact', head: true })
+    .eq('conversation_id', conv).neq('sender', me).gt('created_at', lastRead(me, conv))
+  return count ?? 0
+}

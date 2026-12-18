@@ -6,11 +6,13 @@ import {
   type Conversation,
 } from '../lib/contacts'
 import {
-  conversationTimer, decryptRow, ensureIdentity, loadRows, partnerKey, sendEncrypted, setTimer, sharedKey,
+  conversationTimer, decryptRow, ensureIdentity, loadRows, partnerKey, sendEncrypted, setTimer, sharedKey, unreadCount,
   type Msg, type Row,
 } from '../lib/messages'
+import { safetyNumber } from '../lib/crypto'
+import { checkPeer, markReadNow, setVerified } from '../lib/local'
 
-type Kind = 'cmd' | 'out' | 'ok' | 'err' | 'dim' | 'head' | 'msg'
+type Kind = 'cmd' | 'out' | 'ok' | 'err' | 'warn' | 'dim' | 'head' | 'msg'
 type Line = {
   id: number; kind: Kind; text: string
   prompt?: string; who?: string; mine?: boolean; ts?: string; expires?: string | null; bad?: boolean
@@ -26,13 +28,15 @@ const HELP = [
   '  unblock <name>      allow them again',
   '  blocked             who you blocked',
   '  accepting on|off    let new people connect to you',
+  '  verify <name>       safety number: compare it with them',
+  '  verify <name> ok    mark them verified',
   '  keys                check and fix your encryption keys',
   '  whoami · clear · logout',
   'inside a chat: just type to send',
-  '  /exit  leave   /vanish off|1m|1h|1d   /block   /clear',
+  '  /exit  leave   /vanish off|1m|1h|1d   /verify   /block   /clear',
 ]
 const COMMANDS = new Set([
-  'help', 'keys', 'ls', 'open', 'connect', 'add', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
+  'help', 'keys', 'verify', 'ls', 'open', 'connect', 'add', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
 ])
 const TIMERS: (number | null)[] = [null, 60, 3600, 86400]
 const timerLabel = (s: number | null) => (s === null ? 'off' : s === 60 ? '1m' : s === 3600 ? '1h' : s === 86400 ? '1d' : `${s}s`)
@@ -53,8 +57,11 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const [chat, setChat] = useState<Conversation | null>(null)
   const [convs, setConvs] = useState<Conversation[]>([])
   const [now, setNow] = useState(() => Date.now())
+  const [unread, setUnread] = useState<Record<string, number>>({})
+  const [typing, setTyping] = useState(false)
 
   const convsRef = useRef<Conversation[]>([])
+  const unreadRef = useRef<Record<string, number>>({})
   const seq = useRef(0)
   const started = useRef(false)
   const busy = useRef(false)
@@ -64,6 +71,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const chatRef = useRef<Conversation | null>(null)
   const channel = useRef<RealtimeChannel | null>(null)
   const timer = useRef<number | null>(null)
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const lastTypingSent = useRef(0)
   const accepting = useRef(true)
   const hist = useRef<string[]>([])
   const histI = useRef(-1)
@@ -81,6 +90,11 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       const list = await myConversations()
       convsRef.current = list
       setConvs(list)
+      const open = chatRef.current?.conversation_id
+      const counts = await Promise.all(list.map((c) => (c.conversation_id === open ? 0 : unreadCount(me, c.conversation_id))))
+      const u = Object.fromEntries(list.map((c, i) => [c.conversation_id, counts[i]]))
+      unreadRef.current = u
+      setUnread(u)
       const prev = known.current
       known.current = new Set(list.map((c) => c.conversation_id))
       if (prev) {
@@ -93,7 +107,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       push('err', contactError(e))
       return null
     }
-  }, [push])
+  }, [me, push])
 
   useEffect(() => {
     if (started.current) return // StrictMode runs effects twice in dev
@@ -109,7 +123,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       if (!list) return
       if (list.length) {
         push('out', `your channels (${list.length})`)
-        list.forEach((c, i) => push('out', `  ${i + 1}. @${c.partner_username}`))
+        list.forEach((c, i) => push('out', `  ${i + 1}. @${c.partner_username}${unreadTag(c.conversation_id)}`))
       } else push('dim', 'no channels yet')
       push('out', 'who do you want to connect with? type a username')
     })
@@ -133,13 +147,48 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     scroller.current?.scrollTo({ top: scroller.current.scrollHeight })
   }, [lines.length, chat])
 
-  // ---------- chat ----------
-
   const addMsg = useCallback((m: Msg, partner: string) => {
     if (seen.current.has(m.id)) return
     seen.current.add(m.id)
     push('msg', m.text, { mine: m.mine, who: m.mine ? 'you' : partner, ts: m.created_at, expires: m.expires_at, bad: !m.ok })
   }, [push])
+
+  function unreadTag(id: string) {
+    const n = unreadRef.current[id]
+    return n ? ` (${n} unread)` : ''
+  }
+
+  // Tab title shows the total unread.
+  useEffect(() => {
+    const total = Object.values(unread).reduce((a, b) => a + b, 0)
+    document.title = total ? `(${total}) BACKLINE` : 'BACKLINE'
+  }, [unread])
+
+  // One live listener for every chat: show open chats, count the rest.
+  useEffect(() => {
+    const ch = supabase.channel('inbox')
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'messages' }, async (p) => {
+        const row = p.new as Row & { conversation_id: string }
+        if (row.sender === me) return
+        const open = chatRef.current
+        if (open && open.conversation_id === row.conversation_id) {
+          const m = await decryptRow(row, me, key.current)
+          addMsg(m, open.partner_username)
+          markReadNow(me, open.conversation_id)
+          setTyping(false)
+          return
+        }
+        const c = convsRef.current.find((x) => x.conversation_id === row.conversation_id)
+        if (!c) { refresh(); return }
+        unreadRef.current = { ...unreadRef.current, [c.conversation_id]: (unreadRef.current[c.conversation_id] ?? 0) + 1 }
+        setUnread(unreadRef.current)
+        push('ok', `[ NEW ] message from @${c.partner_username}. type: open ${c.partner_username}`)
+      })
+      .subscribe()
+    return () => { supabase.removeChannel(ch) }
+  }, [me, addMsg, push, refresh])
+
+  // ---------- chat ----------
 
   async function openChat(c: Conversation) {
     try {
@@ -155,18 +204,25 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       seen.current = new Set()
       setChat(c)
       setLines([])
-      push('head', `secure channel · @${c.partner_username}`)
+      const peer = theirs ? checkPeer(me, c.partner_username, theirs) : null
+      push('head', `secure channel · @${c.partner_username}${peer === 'verified' ? ' [verified]' : peer ? ' [unverified]' : ''}`)
       push('dim', `vanish: ${timerLabel(timer.current)} · /exit to leave · /help`)
       if (!theirs) push('err', `@${c.partner_username} has no key on the server. they must reload, log in, and run keys`)
+      if (peer === 'changed') push('warn', `@${c.partner_username}'s key changed. could be a new phone, or someone faking them. type /verify and compare`)
+      else if (peer === 'new' || peer === 'unverified') push('dim', 'tip: /verify to check this is really them')
       decoded.forEach((m) => addMsg(m, c.partner_username))
 
-      channel.current = supabase.channel(`conv:${c.conversation_id}`)
-        .on('postgres_changes',
-          { event: 'INSERT', schema: 'public', table: 'messages', filter: `conversation_id=eq.${c.conversation_id}` },
-          async (p) => {
-            const m = await decryptRow(p.new as Row, me, key.current)
-            if (chatRef.current?.conversation_id === c.conversation_id) addMsg(m, c.partner_username)
-          })
+      markReadNow(me, c.conversation_id)
+      unreadRef.current = { ...unreadRef.current, [c.conversation_id]: 0 }
+      setUnread(unreadRef.current)
+
+      // "is typing" goes over a live broadcast. Nothing is stored.
+      channel.current = supabase.channel(`typing:${c.conversation_id}`)
+        .on('broadcast', { event: 'typing' }, () => {
+          setTyping(true)
+          clearTimeout(typingTimer.current)
+          typingTimer.current = setTimeout(() => setTyping(false), 4000)
+        })
         .subscribe()
     } catch (e) { push('err', contactError(e)) }
   }
@@ -174,12 +230,31 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   function closeChat(msg = 'left chat') {
     if (channel.current) supabase.removeChannel(channel.current)
     channel.current = null
+    if (chatRef.current) markReadNow(me, chatRef.current.conversation_id)
     chatRef.current = null
     key.current = null
     setChat(null)
+    setTyping(false)
     push('dim', msg)
     push('out', 'who do you want to connect with? type a username')
     refresh()
+  }
+
+  async function doVerify(c: Conversation, arg?: string) {
+    try {
+      const { identity } = await ensureIdentity(me)
+      const theirs = await partnerKey(c.partner_username)
+      if (!theirs) return push('err', `@${c.partner_username} has no key on the server yet`)
+      const a = arg?.toLowerCase()
+      if (a === 'ok' || a === 'no') {
+        setVerified(me, c.partner_username, theirs, a === 'ok')
+        return push('ok', a === 'ok' ? `[ OK ] @${c.partner_username} marked verified` : `[ OK ] @${c.partner_username} marked unverified`)
+      }
+      push('out', `safety number with @${c.partner_username}`)
+      push('head', await safetyNumber(identity.publicKey, theirs))
+      push('dim', `read it to them by call or in person. if theirs is identical, type: ${chatRef.current ? '/verify ok' : `verify ${c.partner_username} ok`}`)
+      push('dim', 'if it differs, do not trust this chat')
+    } catch (e) { push('err', contactError(e)) }
   }
 
   async function doBlock(name: string) {
@@ -197,7 +272,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       switch (cmd.toLowerCase()) {
         case 'exit': case 'back': case 'quit': return closeChat()
         case 'clear': return setLines([])
-        case 'help': return pushAll('dim', ['/exit  leave chat', '/vanish off|1m|1h|1d  disappearing messages', '/block  block this person', '/clear  clear screen'])
+        case 'help': return pushAll('dim', ['/exit  leave chat', '/vanish off|1m|1h|1d  disappearing messages', '/verify  safety number (then /verify ok)', '/block  block this person', '/clear  clear screen'])
+        case 'verify': return doVerify(c, arg)
         case 'block': {
           if (await doBlock(c.partner_username)) closeChat('chat closed')
           return
@@ -251,6 +327,12 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       case 'help': return pushAll('out', HELP)
       case 'clear': return setLines([])
       case 'whoami': return push('out', `@${username}`)
+      case 'verify': {
+        const list = convsRef.current
+        const c = !arg && list.length === 1 ? list[0] : pick(arg, list, (x) => x.partner_username)
+        if (!c) return push('err', list.length ? 'use: verify <name|#>' : 'no channels yet')
+        return doVerify(c, args[1])
+      }
       case 'keys': {
         try {
           const { identity } = await ensureIdentity(me)
@@ -276,7 +358,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         const list = await refresh()
         if (!list) return
         if (!list.length) return push('dim', 'no channels yet. type a username to connect')
-        return list.forEach((c, i) => push('out', `  ${i + 1}. @${c.partner_username}`))
+        return list.forEach((c, i) => push('out', `  ${i + 1}. @${c.partner_username}${unreadTag(c.conversation_id)}`))
       }
       case 'open': {
         const list = convsRef.current
@@ -329,6 +411,14 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     run(t)
   }
 
+  function onType(v: string) {
+    setInput(v)
+    if (chatRef.current && channel.current && v && Date.now() - lastTypingSent.current > 2000) {
+      lastTypingSent.current = Date.now()
+      channel.current.send({ type: 'broadcast', event: 'typing', payload: {} })
+    }
+  }
+
   function onKey(e: KeyboardEvent<HTMLInputElement>) {
     if (e.key === 'ArrowUp' && hist.current.length) {
       e.preventDefault()
@@ -342,10 +432,13 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   }
 
   const chips: Chip[] = chat
-    ? [{ label: '/exit', cmd: '/exit' }, { label: '/vanish', cmd: '/vanish' }, { label: '/block', cmd: '/block' }, { label: '/clear', cmd: '/clear' }]
+    ? [{ label: '/exit', cmd: '/exit' }, { label: '/vanish', cmd: '/vanish' }, { label: '/verify', cmd: '/verify' }, { label: '/block', cmd: '/block' }, { label: '/clear', cmd: '/clear' }]
     : [
       { label: 'help', cmd: 'help' }, { label: 'ls', cmd: 'ls' },
-      ...convs.slice(0, 6).map((c) => ({ label: `open ${c.partner_username}`, cmd: `open ${c.partner_username}` })),
+      ...convs.slice(0, 6).map((c) => ({
+        label: `open ${c.partner_username}${unread[c.conversation_id] ? ` (${unread[c.conversation_id]})` : ''}`,
+        cmd: `open ${c.partner_username}`,
+      })),
     ]
 
   const prompt = chat ? `@${chat.partner_username} >` : `@${username} $`
@@ -361,6 +454,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
             case 'cmd': return <p key={l.id}><span className="text-term-dim">{l.prompt} </span>{l.text}</p>
             case 'ok': return <p key={l.id} className="glow">{l.text}</p>
             case 'err': return <p key={l.id} className="text-danger">[ ERR ] {l.text}</p>
+            case 'warn': return <p key={l.id} className="text-warn">[ WARN ] {l.text}</p>
             case 'dim': return <p key={l.id} className="text-term-dim">{l.text}</p>
             case 'msg': return (
               <p key={l.id}>
@@ -373,9 +467,10 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
             default: return <p key={l.id}>{l.text}</p>
           }
         })}
+        {chat && typing && <p className="text-term-dim">@{chat.partner_username} is typing…</p>}
         <form onSubmit={submit} className="flex items-center gap-2 pt-1">
           <span className="text-term-dim shrink-0 max-w-[45%] truncate">{prompt}</span>
-          <input ref={inputEl} value={input} onChange={(e) => setInput(e.target.value)} onKeyDown={onKey}
+          <input ref={inputEl} value={input} onChange={(e) => onType(e.target.value)} onKeyDown={onKey}
             autoFocus autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="send"
             maxLength={2000} aria-label="command"
             className="flex-1 min-w-0 bg-transparent text-base text-term caret-term" />
