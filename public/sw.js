@@ -40,3 +40,26 @@ self.addEventListener('fetch', (e) => {
     }),
   )
 })
+
+// Push: the payload is fixed text ("new message"). Nothing private ever travels here.
+self.addEventListener('push', (e) => {
+  let d = { title: 'BACKLINE', body: 'new message' }
+  try { d = { ...d, ...e.data.json() } } catch { /* keep default */ }
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
+      // If the app is open and visible, the in-app [ NEW ] line already tells them.
+      if (cs.some((c) => c.visibilityState === 'visible')) return
+      return self.registration.showNotification(d.title, {
+        body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'backline-msg', renotify: true,
+      })
+    }),
+  )
+})
+
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close()
+  e.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) =>
+      cs.length ? cs[0].focus() : self.clients.openWindow('/')),
+  )
+})

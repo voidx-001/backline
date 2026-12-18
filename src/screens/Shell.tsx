@@ -10,6 +10,7 @@ import {
   type Msg, type Row,
 } from '../lib/messages'
 import { safetyNumber } from '../lib/crypto'
+import { disablePush, enablePush, pushState, refreshPush } from '../lib/push'
 import { checkPeer, markReadNow, setVerified } from '../lib/local'
 
 type Kind = 'cmd' | 'out' | 'ok' | 'err' | 'warn' | 'dim' | 'head' | 'msg'
@@ -31,12 +32,13 @@ const HELP = [
   '  verify <name>       safety number: compare it with them',
   '  verify <name> ok    mark them verified',
   '  keys                check and fix your encryption keys',
+  '  notify on|off       alerts when the app is closed (just "new message")',
   '  whoami · clear · logout',
   'inside a chat: just type to send',
   '  /exit  leave   /vanish off|1m|1h|1d   /verify   /block   /clear',
 ]
 const COMMANDS = new Set([
-  'help', 'keys', 'verify', 'ls', 'open', 'connect', 'add', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
+  'help', 'keys', 'notify', 'verify', 'ls', 'open', 'connect', 'add', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
 ])
 const TIMERS: (number | null)[] = [null, 60, 3600, 86400]
 const timerLabel = (s: number | null) => (s === null ? 'off' : s === 60 ? '1m' : s === 3600 ? '1h' : s === 86400 ? '1d' : `${s}s`)
@@ -190,6 +192,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
 
   // ---------- chat ----------
 
+  useEffect(() => { void refreshPush() }, [])
+
   async function openChat(c: Conversation) {
     try {
       const { identity } = await ensureIdentity(me)
@@ -332,6 +336,17 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         const c = !arg && list.length === 1 ? list[0] : pick(arg, list, (x) => x.partner_username)
         if (!c) return push('err', list.length ? 'use: verify <name|#>' : 'no channels yet')
         return doVerify(c, args[1])
+      }
+      case 'notify': {
+        const a = args[0]?.toLowerCase()
+        const st = await pushState()
+        if (st === 'unsupported') return push('err', 'this browser cannot do push. on iPhone: Share > Add to Home Screen, then open from there')
+        if (st === 'unconfigured') return push('err', 'push is not configured on this build')
+        try {
+          if (a === 'on') { await enablePush(); return push('ok', '[ OK ] notifications on. you will see "new message" only') }
+          if (a === 'off') { await disablePush(); return push('ok', '[ OK ] notifications off') }
+        } catch (e) { return push('err', (e as Error).message.toLowerCase()) }
+        return push('out', `notifications: ${st}${st === 'blocked' ? ' (allow them in browser settings)' : ''}. use: notify on|off`)
       }
       case 'keys': {
         try {

@@ -27,3 +27,6 @@ dist-ssr
 # Local tooling
 Claude outputs
 .claude
+.vercel
+.env*
+supabase/.temp
