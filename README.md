@@ -19,6 +19,52 @@ Terminal-style end-to-end encrypted messenger. Username and password only: no ph
 Import the repo on vercel.com. Add the two env vars `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY`, then deploy.
 The app only installs on a phone over HTTPS, so use the deployed address. Keys are tied to the address, so chats made on `localhost` stay on `localhost`.
 
+## Notifications (server)
+
+When someone messages you, your devices get a push alert that says only **New message**: no text, no username.
+The server can't read messages, and a lock screen shouldn't say who is writing.
+
+One-time setup (Ubuntu terminal, in this repo). `YOUR-REF` is the id in your Supabase URL (`https://YOUR-REF.supabase.co`).
+
+1. Make the push keys and a webhook secret. Keep the output private.
+
+   ```bash
+   npx web-push generate-vapid-keys
+   openssl rand -hex 32
+   ```
+
+2. Give the push function its secrets and deploy it:
+
+   ```bash
+   npx supabase login
+   npx supabase link --project-ref YOUR-REF
+   npx supabase secrets set VAPID_PUBLIC_KEY=PUBLIC_KEY VAPID_PRIVATE_KEY=PRIVATE_KEY VAPID_SUBJECT=mailto:you@example.com PUSH_WEBHOOK_SECRET=WEBHOOK_SECRET
+   npx supabase functions deploy push --no-verify-jwt
+   ```
+
+   `--no-verify-jwt` is right here: the function checks `PUSH_WEBHOOK_SECRET` itself and refuses everything else.
+
+3. Run `supabase/006_push.sql` in the SQL Editor, then tell the database where the function is (same SQL Editor):
+
+   ```sql
+   select vault.create_secret('https://YOUR-REF.supabase.co/functions/v1/push', 'push_function_url');
+   select vault.create_secret('WEBHOOK_SECRET', 'push_webhook_secret');
+   ```
+
+4. Check it answers (should print `{"sent":0,"note":"no such message"}`; a wrong secret gives `401`):
+
+   ```bash
+   curl -s -X POST https://YOUR-REF.supabase.co/functions/v1/push \
+     -H 'Content-Type: application/json' -H 'x-webhook-secret: WEBHOOK_SECRET' \
+     -d '{"message_id":"00000000-0000-4000-8000-000000000000"}'
+   ```
+
+5. Add `VITE_VAPID_PUBLIC_KEY=PUBLIC_KEY` to Vercel and `.env.local` (the app uses it to turn notifications on).
+
+Function tests: `cd supabase/functions/push && deno test --allow-env --allow-read push_test.ts`
+
+Cost: web push is free; the function runs once per message, and the Supabase Free plan includes 500,000 runs a month.
+
 ## Commands
 
 Type a username to connect. `help` lists everything: `ls`, `open`, `verify`, `block`, `keys`, `accepting on|off`. Inside a chat: `/vanish`, `/verify`, `/block`, `/exit`.
