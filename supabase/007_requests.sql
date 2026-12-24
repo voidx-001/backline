@@ -172,6 +172,39 @@ begin
   );
 end $$;
 
+-- Phone alert for a new request, through the same push function as messages
+-- (006_push.sql). Only the request id is sent. Re-sends, requests to people with
+-- requests off, and requests from someone they blocked insert nothing, so they
+-- send no alert. Does nothing until the Vault secrets from 006 exist.
+grant select on public.contact_requests to service_role;
+
+create or replace function public.notify_new_request()
+returns trigger language plpgsql security definer set search_path = public as $$
+declare
+  fn_url text;
+  secret text;
+begin
+  if new.status <> 'pending' then return new; end if;
+  select decrypted_secret into fn_url from vault.decrypted_secrets where name = 'push_function_url';
+  select decrypted_secret into secret from vault.decrypted_secrets where name = 'push_webhook_secret';
+  if fn_url is null or secret is null then return new; end if;
+  perform net.http_post(
+    url := fn_url,
+    body := jsonb_build_object('request_id', new.id),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'x-webhook-secret', secret),
+    timeout_milliseconds := 5000
+  );
+  return new;
+exception when others then
+  return new; -- an alert problem must never stop a request
+end $$;
+revoke execute on function public.notify_new_request() from public, anon, authenticated;
+
+drop trigger if exists on_request_notify on public.contact_requests;
+create trigger on_request_notify
+  after insert on public.contact_requests
+  for each row execute function public.notify_new_request();
+
 do $$
 declare f text;
 begin

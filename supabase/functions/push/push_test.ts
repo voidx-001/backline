@@ -3,7 +3,7 @@ import { assert, assertEquals } from 'jsr:@std/assert@1'
 import webpush from 'npm:web-push@3.6.7'
 import ece from 'npm:http_ece@1.2.0'
 import { createECDH, randomBytes } from 'node:crypto'
-import { isPushEndpoint, payloadFor, sendPush } from './push.ts'
+import { isPushEndpoint, payloadFor, requestPayload, sendPush } from './push.ts'
 
 const vapid = { subject: 'mailto:test@example.invalid', ...webpush.generateVAPIDKeys() }
 
@@ -35,6 +35,11 @@ Deno.test('only real push services are allowed', () => {
 Deno.test('payload says only "New message": no text, no username', () => {
   const p = JSON.parse(payloadFor('3f2a7c1e-0000-4000-8000-000000000001'))
   assertEquals(p, { title: 'New message', tag: '3f2a7c1e-0000-4000-8000-000000000001' })
+})
+
+Deno.test('request alert says only "New request": no username', () => {
+  const p = JSON.parse(requestPayload())
+  assertEquals(p, { title: 'New request', body: 'open BACKLINE to accept or decline', tag: 'request' })
 })
 
 Deno.test('the device can decrypt it, and it is exactly the payload', () => {
