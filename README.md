@@ -2,7 +2,7 @@
 
 Terminal-style end-to-end encrypted messenger. Username and password only: no phone, no email.
 
-- Connect with anyone by exact username. Block with one command.
+- Send a request by exact username; the chat opens when they accept. Decline is silent. Block with one command.
 - Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only.
 - Private keys never leave the device. No email means no recovery: lose the keys and the old chats are gone.
 - Safety numbers (`verify`) prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
@@ -10,7 +10,7 @@ Terminal-style end-to-end encrypted messenger. Username and password only: no ph
 ## Setup
 
 1. Create a Supabase project. Turn **off** Authentication > Providers > Email > Confirm email.
-2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`.
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `007`.
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
 4. `npm install` then `npm run dev`.
 
@@ -67,4 +67,4 @@ Cost: web push is free; the function runs once per message, and the Supabase Fre
 
 ## Commands
 
-Type a username to connect. `help` lists everything: `ls`, `open`, `verify`, `block`, `keys`, `accepting on|off`. Inside a chat: `/vanish`, `/verify`, `/block`, `/exit`.
+Type a username to send a request. `help` lists everything: `requests`, `accept`, `decline`, `ls`, `open`, `verify`, `block`, `keys`, `notify on|off`, `accepting on|off`. Inside a chat: `/vanish`, `/verify`, `/block`, `/exit`.

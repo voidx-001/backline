@@ -32,3 +32,17 @@ export function setVerified(me: string, peer: string, theirPublic: string, verif
 const readKey = (me: string, conv: string) => `backline:read:${me}:${conv}`
 export const lastRead = (me: string, conv: string) => get<string>(readKey(me, conv)) ?? '1970-01-01T00:00:00Z'
 export const markReadNow = (me: string, conv: string) => set(readKey(me, conv), new Date().toISOString())
+
+// ---- requests I sent: kept on this device only, so the server never lists them ----
+
+type Sent = { name: string; at: string }
+const sentKey = (me: string) => `backline:sent:${me}`
+export const sentRequests = (me: string) => get<Sent[]>(sentKey(me)) ?? []
+export function rememberSent(me: string, name: string) {
+  const rest = sentRequests(me).filter((s) => s.name !== name)
+  set(sentKey(me), [{ name, at: new Date().toISOString() }, ...rest].slice(0, 50))
+}
+export function forgetSent(me: string, names: string[]) {
+  if (!names.length) return
+  set(sentKey(me), sentRequests(me).filter((s) => !names.includes(s.name)))
+}
