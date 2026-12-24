@@ -2,8 +2,8 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { supabase, USERNAME_RE } from '../lib/supabase'
 import {
-  blockUser, connectUser, contactError, myBlocks, myConversations, setAccepting, unblockUser,
-  type Conversation,
+  acceptRequest, blockUser, connectUser, contactError, declineRequest, incomingRequests, myBlocks, myConversations,
+  setAccepting, unblockUser, type Conversation, type Request,
 } from '../lib/contacts'
 import {
   conversationTimer, decryptRow, ensureIdentity, loadRows, partnerKey, sendEncrypted, setTimer, sharedKey, unreadCount,
@@ -11,7 +11,7 @@ import {
 } from '../lib/messages'
 import { safetyNumber } from '../lib/crypto'
 import { disablePush, enablePush, pushState, refreshPush } from '../lib/push'
-import { checkPeer, markReadNow, setVerified } from '../lib/local'
+import { checkPeer, forgetSent, markReadNow, rememberSent, sentRequests, setVerified } from '../lib/local'
 
 type Kind = 'cmd' | 'out' | 'ok' | 'err' | 'warn' | 'dim' | 'head' | 'msg'
 type Line = {
@@ -21,14 +21,17 @@ type Line = {
 type Chip = { label: string; cmd: string; fill?: boolean }
 
 const HELP = [
-  'just type a username to connect with them. or:',
+  'just type a username to send them a request. or:',
   '  ls                  your channels',
   '  open <name|#>       open a chat',
-  '  connect <username>  connect (same as typing the name)',
-  '  block <name>        close the chat and stop them connecting',
+  '  connect <username>  send a request (same as typing the name)',
+  '  requests            requests waiting for you, and ones you sent',
+  '  accept <name|#>     accept a request: opens the chat',
+  '  decline <name|#>    decline quietly (they are not told)',
+  '  block <name>        close the chat and stop their requests',
   '  unblock <name>      allow them again',
   '  blocked             who you blocked',
-  '  accepting on|off    let new people connect to you',
+  '  accepting on|off    let new people send you requests',
   '  verify <name>       safety number: compare it with them',
   '  verify <name> ok    mark them verified',
   '  keys                check and fix your encryption keys',
@@ -38,7 +41,7 @@ const HELP = [
   '  /exit  leave   /vanish off|1m|1h|1d   /verify   /block   /clear',
 ]
 const COMMANDS = new Set([
-  'help', 'keys', 'notify', 'verify', 'ls', 'open', 'connect', 'add', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
+  'help', 'keys', 'notify', 'verify', 'ls', 'open', 'connect', 'add', 'requests', 'accept', 'decline', 'block', 'unblock', 'blocked', 'accepting', 'whoami', 'clear', 'logout', 'exit',
 ])
 const TIMERS: (number | null)[] = [null, 60, 3600, 86400]
 const timerLabel = (s: number | null) => (s === null ? 'off' : s === 60 ? '1m' : s === 3600 ? '1h' : s === 86400 ? '1d' : `${s}s`)
@@ -58,6 +61,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const [username, setUsername] = useState<string>(session.user.user_metadata?.username ?? '')
   const [chat, setChat] = useState<Conversation | null>(null)
   const [convs, setConvs] = useState<Conversation[]>([])
+  const [reqs, setReqs] = useState<Request[]>([])
   const [now, setNow] = useState(() => Date.now())
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [typing, setTyping] = useState(false)
@@ -68,6 +72,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const started = useRef(false)
   const busy = useRef(false)
   const known = useRef<Set<string> | null>(null)
+  const knownReqs = useRef<Set<string> | null>(null)
+  const reqsRef = useRef<Request[]>([])
   const seen = useRef(new Set<string>())
   const key = useRef<CryptoKey | null>(null)
   const chatRef = useRef<Conversation | null>(null)
@@ -99,9 +105,27 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       setUnread(u)
       const prev = known.current
       known.current = new Set(list.map((c) => c.conversation_id))
+      // A request I sent that became a chat is no longer "waiting".
+      const waiting = new Set(sentRequests(me).map((r) => r.name))
+      forgetSent(me, list.map((c) => c.partner_username).filter((n) => waiting.has(n)))
       if (prev) {
         for (const c of list) {
-          if (!prev.has(c.conversation_id)) push('ok', `[ NEW ] @${c.partner_username} connected to you. type: open ${c.partner_username}`)
+          if (!prev.has(c.conversation_id)) {
+            push('ok', waiting.has(c.partner_username)
+              ? `[ NEW ] @${c.partner_username} accepted your request. type: open ${c.partner_username}`
+              : `[ NEW ] @${c.partner_username} connected to you. type: open ${c.partner_username}`)
+          }
+        }
+      }
+
+      const incoming = await incomingRequests()
+      reqsRef.current = incoming
+      setReqs(incoming)
+      const prevReqs = knownReqs.current
+      knownReqs.current = new Set(incoming.map((r) => r.from_username))
+      if (prevReqs) {
+        for (const r of incoming) {
+          if (!prevReqs.has(r.from_username)) push('ok', `[ NEW ] @${r.from_username} wants to chat. type: accept ${r.from_username} (or decline)`)
         }
       }
       return list
@@ -127,6 +151,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         push('out', `your channels (${list.length})`)
         list.forEach((c, i) => push('out', `  ${i + 1}. @${c.partner_username}${unreadTag(c.conversation_id)}`))
       } else push('dim', 'no channels yet')
+      const n = reqsRef.current.length
+      if (n) push('ok', `${n} request${n > 1 ? 's' : ''} waiting. type: requests`)
       push('out', 'who do you want to connect with? type a username')
     })
   }, [me, push, refresh])
@@ -311,7 +337,13 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     if (!USERNAME_RE.test(u)) return push('err', 'username: 3-20 chars, a-z 0-9 _')
     try {
       const r = await connectUser(u)
-      push('ok', r.is_new ? `[ OK ] connected successfully with @${r.partner_username}` : `[ OK ] already connected with @${r.partner_username}`)
+      if (r.status === 'requested') {
+        rememberSent(me, r.partner_username)
+        push('ok', `[ OK ] request sent to @${r.partner_username}. the chat opens when they accept`)
+        return
+      }
+      forgetSent(me, [r.partner_username])
+      push('ok', `[ OK ] connected with @${r.partner_username}`)
       const list = await refresh()
       const c = list?.find((x) => x.conversation_id === r.conversation_id)
       if (c) await openChat(c)
@@ -393,6 +425,42 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         try { await unblockUser(u); push('ok', `[ OK ] unblocked @${u}`) } catch (e) { push('err', contactError(e)) }
         return
       }
+      case 'requests': {
+        await refresh()
+        const inc = reqsRef.current
+        const sent = sentRequests(me)
+        if (!inc.length && !sent.length) return push('dim', 'no requests')
+        if (inc.length) {
+          push('out', `waiting for you (${inc.length}):`)
+          inc.forEach((r, i) => push('out', `  ${i + 1}. @${r.from_username}`))
+          push('dim', 'type: accept <name|#>  or  decline <name|#>')
+        }
+        if (sent.length) {
+          push('out', `you sent (${sent.length}), waiting:`)
+          sent.forEach((r) => push('out', `  @${r.name}`))
+        }
+        return
+      }
+      case 'accept': case 'decline': {
+        const r = pick(arg, reqsRef.current, (x) => x.from_username) ??
+          (!arg && reqsRef.current.length === 1 ? reqsRef.current[0] : undefined)
+        const who = r?.from_username ?? arg?.replace(/^@/, '').toLowerCase()
+        if (!who) return push('err', reqsRef.current.length ? `use: ${name} <name|#>  (type requests)` : 'no requests')
+        try {
+          if (name === 'decline') {
+            await declineRequest(who)
+            push('ok', `[ OK ] declined @${who}. they are not told`)
+            await refresh()
+            return
+          }
+          const res = await acceptRequest(who)
+          push('ok', `[ OK ] accepted @${res.partner_username}`)
+          const list = await refresh()
+          const c = list?.find((x) => x.conversation_id === res.conversation_id)
+          if (c) await openChat(c)
+        } catch (e) { push('err', contactError(e)) }
+        return
+      }
       case 'blocked': {
         try {
           const list = await myBlocks()
@@ -402,8 +470,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         return
       }
       case 'accepting': {
-        if (arg !== 'on' && arg !== 'off') return push('out', `new connections: ${accepting.current ? 'on' : 'off'}  (accepting on|off)`)
-        try { await setAccepting(arg === 'on'); accepting.current = arg === 'on'; push('ok', `[ OK ] new connections ${arg}`) }
+        if (arg !== 'on' && arg !== 'off') return push('out', `new requests: ${accepting.current ? 'on' : 'off'}  (accepting on|off)`)
+        try { await setAccepting(arg === 'on'); accepting.current = arg === 'on'; push('ok', `[ OK ] new requests ${arg}`) }
         catch (e) { push('err', contactError(e)) }
         return
       }
@@ -450,6 +518,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     ? [{ label: '/exit', cmd: '/exit' }, { label: '/vanish', cmd: '/vanish' }, { label: '/verify', cmd: '/verify' }, { label: '/block', cmd: '/block' }, { label: '/clear', cmd: '/clear' }]
     : [
       { label: 'help', cmd: 'help' }, { label: 'ls', cmd: 'ls' },
+      ...(reqs.length ? [{ label: `requests (${reqs.length})`, cmd: 'requests' }] : []),
       ...convs.slice(0, 6).map((c) => ({
         label: `open ${c.partner_username}${unread[c.conversation_id] ? ` (${unread[c.conversation_id]})` : ''}`,
         cmd: `open ${c.partner_username}`,
