@@ -10,7 +10,7 @@ End-to-end encrypted messenger where every chat is a room with its own colour. U
 ## Setup
 
 1. Create a Supabase project. Turn **off** Authentication > Providers > Email > Confirm email.
-2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` and `008`. (`006` is for notifications, below.)
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` to `010`. (`006` is for notifications, below. If you use it, run it before `009`.) `009` and `010` add crowd nights: short random chats between people who open the same link. The top of `009` shows how to plan a night, and the top of `010` how to read reports and ban someone.
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
 4. `npm install` then `npm run dev`.
 

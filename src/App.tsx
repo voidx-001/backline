@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
 import Boot from './screens/Boot'
 import Auth from './screens/Auth'
+import Night from './screens/Night'
 import Shell from './screens/Shell'
 import Unlock from './screens/Unlock'
 import { useSession } from './lib/useSession'
 import { supabaseConfigured } from './lib/supabase'
 import { contactError } from './lib/contacts'
+import { closeCrowd, useCrowd } from './lib/crowd'
 import { keyState, type KeyState } from './lib/identity'
 
 type Keys = { uid: string; state: KeyState | null; notice: string }
@@ -13,6 +15,8 @@ type Keys = { uid: string; state: KeyState | null; notice: string }
 export default function App() {
   const { session, loading } = useSession()
   const [keys, setKeys] = useState<Keys | null>(null)
+  const [openWith, setOpenWith] = useState<string>()
+  const crowd = useCrowd()
   const uid = session?.user.id
 
   // Find out whether this device holds the account's key before showing any chats.
@@ -30,5 +34,6 @@ export default function App() {
   if (!session) return <Auth />
   if (keys?.uid !== uid) return <Boot />
   if (keys?.state?.kind === 'locked') return <Unlock me={session.user.id} hasBackup={keys.state.hasBackup} onDone={recheck} />
-  return <Shell key={uid} session={session} notice={keys?.notice} onStaleKey={recheck} />
+  if (crowd?.open) return <Night key={`${uid}:${crowd.slug}`} uid={session.user.id} slug={crowd.slug} onLeave={(name) => { setOpenWith(name); closeCrowd() }} />
+  return <Shell key={uid} session={session} notice={keys?.notice} openWith={openWith} onStaleKey={recheck} />
 }

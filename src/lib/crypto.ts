@@ -20,6 +20,12 @@ export async function generateIdentity() {
   return { privateKey: await importIdentity(jwk), publicKey: JSON.stringify(publicJwk), jwk }
 }
 
+/** A key for one night chat. It can't be read out, backed up, or linked to the person's real key. */
+export async function throwawayKey(): Promise<KeyPair> {
+  const pair = await crypto.subtle.generateKey(ECDH, false, ['deriveKey'])
+  return { privateKey: pair.privateKey, publicKey: JSON.stringify(await crypto.subtle.exportKey('jwk', pair.publicKey)) }
+}
+
 export const importIdentity = ({ kty, crv, x, y, d }: JsonWebKey) =>
   crypto.subtle.importKey('jwk', { kty, crv, x, y, d }, ECDH, false, ['deriveKey'])
 
@@ -76,7 +82,7 @@ async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   })
 }
 
-type KeyPair = { privateKey: CryptoKey; publicKey: string }
+export type KeyPair = { privateKey: CryptoKey; publicKey: string }
 export type Identity = KeyPair & {
   /** keys this device used before */
   older?: KeyPair[]
@@ -90,6 +96,10 @@ export type Identity = KeyPair & {
 
 export const loadIdentity = (uid: string) => idb<Identity | undefined>('readonly', (s) => s.get(uid))
 export const saveIdentity = (uid: string, id: Identity) => idb('readwrite', (s) => s.put(id, uid))
+
+// Night chat keys sit beside the identity so a reload mid-chat doesn't lose the conversation.
+export const loadNightKeys = async (uid: string) => (await idb<KeyPair[] | undefined>('readonly', (s) => s.get(`night:${uid}`))) ?? []
+export const saveNightKeys = (uid: string, keys: KeyPair[]) => idb('readwrite', (s) => s.put(keys, `night:${uid}`))
 
 // ---- safety numbers ----
 

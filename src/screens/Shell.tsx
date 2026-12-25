@@ -1,12 +1,14 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { Plus, X } from 'lucide-react'
 import ChatInfo from '../components/ChatInfo'
-import ChatView, { type ChatMsg, type LoadState } from '../components/ChatView'
+import ChatView, { type LoadState } from '../components/ChatView'
+import type { ChatMsg } from '../components/Thread'
 import InviteAsk from '../components/InviteAsk'
 import InviteCard from '../components/InviteCard'
 import NewChat from '../components/NewChat'
 import RecoveryCode from '../components/RecoveryCode'
+import ReportForm from '../components/ReportForm'
 import Settings from '../components/Settings'
 import Block from '../components/Block'
 import { supabase } from '../lib/supabase'
@@ -18,6 +20,8 @@ import {
 import { defaultRoom, isRoom, paintStatusBar, pickedRooms, setRoom, type Room } from '../lib/rooms'
 import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
 import { clearInvite, useInvite } from '../lib/invite'
+import { openCrowd, startsWhen, useCrowd, useCrowdNight } from '../lib/crowd'
+import { evidence, reportChat } from '../lib/report'
 import { refreshPush } from '../lib/push'
 import { checkPeer, markReadNow, setVerified, type PeerState } from '../lib/local'
 
@@ -46,7 +50,23 @@ function when(iso: string) {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' })
 }
 
-export default function Shell({ session, notice, onStaleKey }: { session: Session; notice?: string; onStaleKey: () => void }) {
+/** The way back to a crowd's night. Lights up in the crowd's colour while it's on. */
+function NightRow() {
+  const slug = useCrowd()?.slug
+  const { data } = useCrowdNight(slug)
+  const crowd = data?.crowd
+  if (!crowd?.night) return null
+  const on = new Date(crowd.night.starts_at).getTime() <= new Date(crowd.now).getTime()
+  return (
+    <button type="button" className={`row night-row${on ? ' row-unread room' : ''}`} data-room={on ? crowd.room : undefined} onClick={openCrowd}>
+      <Block name={crowd.name} room={crowd.room} />
+      <span className="row-name">{crowd.name}</span>
+      <span className="row-text">{on ? 'On now. Meet someone' : startsWhen(crowd.night.starts_at)}</span>
+    </button>
+  )
+}
+
+export default function Shell({ session, notice, openWith, onStaleKey }: { session: Session; notice?: string; /** a chat to open straight away */ openWith?: string; onStaleKey: () => void }) {
   const me = session.user.id
   const [username, setUsername] = useState<string>(session.user.user_metadata?.username ?? '')
   const [accepting, setAcceptingState] = useState(true)
@@ -62,7 +82,7 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
   const [vanish, setVanish] = useState<number | null>(null)
   const [typing, setTyping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const [panel, setPanel] = useState<'new' | 'you' | 'info' | 'code' | null>(null)
+  const [panel, setPanel] = useState<'new' | 'you' | 'info' | 'code' | 'report' | null>(null)
   const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const invite = useInvite()
@@ -357,6 +377,15 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
     }
   }
 
+  const wanted = useRef(openWith)
+  const openWanted = useEffectEvent(() => {
+    const c = wanted.current && convs?.find((x) => x.partner_username === wanted.current)
+    if (!c) return
+    wanted.current = undefined
+    void openChat(c)
+  })
+  useEffect(() => { if (convs) openWanted() }, [convs])
+
   async function connect(name: string) {
     const r = await connectUser(name)
     known.current?.add(r.conversation_id) // you added them, so no "added you" message
@@ -407,6 +436,7 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
               <button type="button" className="btn btn-small" onClick={() => setPanel('code')}>{recovery === 'unsaved' ? 'Save it' : 'Make one'}</button>
             </div>
           )}
+          <NightRow />
           {!sorted && !listError && <div className="skeleton skeleton-list" aria-label="Loading chats"><i /><i /><i /></div>}
           {sorted?.length === 0 && (
             <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} />
@@ -481,7 +511,16 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
             setVerified(me, chat.partner_username, peer.key, ok)
             setPeer({ ...peer, state: ok ? 'verified' : 'unverified' })
           }}
-          onBlock={block} onClose={() => setPanel(null)} />
+          onBlock={block} onReport={() => setPanel('report')} onClose={() => setPanel((p) => (p === 'info' ? null : p))} />
+      )}
+      {panel === 'report' && chat && (
+        <ReportForm name={chat.partner_username} items={evidence(msgs.filter((m) => !m.status && isLive(m, now)))} onClose={() => setPanel(null)}
+          onSend={async (why, words, items) => {
+            await reportChat(chat.conversation_id, why, words, items)
+            goBack()
+            say(`Reported and blocked @${chat.partner_username}`)
+            await refresh()
+          }} />
       )}
     </div>
   )

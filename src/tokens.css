@@ -18,7 +18,7 @@
   --font-body: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
 
   --text-xs: 0.8125rem; --text-sm: 0.9375rem; --text-md: 1.0625rem;
-  --text-lg: 1.25rem; --text-xl: 1.625rem; --text-2xl: 2.25rem; --text-3xl: 3.5rem;
+  --text-lg: 1.25rem; --text-xl: 1.625rem; --text-2xl: 2.25rem; --text-3xl: 3.5rem; --text-4xl: clamp(4rem, 21vw, 8.5rem);
   --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-md2: 20px;
   --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px;
   --radius-control: 16px; --radius-block: 16px; --radius-row: 20px; --radius-bubble: 22px; --radius-tail: 6px;

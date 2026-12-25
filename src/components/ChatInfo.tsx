@@ -10,7 +10,7 @@ import Modal from './Modal'
 
 const TIMERS: [number | null, string][] = [[null, 'Off'], [60, '1 minute'], [3600, '1 hour'], [86400, '1 day']]
 
-export default function ChatInfo({ me, partner, room, theirKey, peer, timer, onRoom, onTimer, onVerified, onBlock, onClose }: {
+export default function ChatInfo({ me, partner, room, theirKey, peer, timer, onRoom, onTimer, onVerified, onBlock, onReport, onClose }: {
   me: string
   partner: string
   room: Room
@@ -21,6 +21,7 @@ export default function ChatInfo({ me, partner, room, theirKey, peer, timer, onR
   onTimer: (secs: number | null) => Promise<void>
   onVerified: (ok: boolean) => void
   onBlock: () => Promise<void>
+  onReport: () => void
   onClose: () => void
 }) {
   const [number, setNumber] = useState('')
@@ -95,7 +96,7 @@ export default function ChatInfo({ me, partner, room, theirKey, peer, timer, onR
       </section>
 
       <section className="group">
-        <h3>Block</h3>
+        <h3>Block or report</h3>
         {confirming ? (
           <>
             <p className="help">This deletes the whole chat for both of you and stops @{partner} from adding you again. It can’t be undone.</p>
@@ -104,7 +105,12 @@ export default function ChatInfo({ me, partner, room, theirKey, peer, timer, onR
               <button type="button" className="btn" onClick={() => setConfirming(false)}>Keep chat</button>
             </div>
           </>
-        ) : <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>Block @{partner}</button>}
+        ) : (
+          <div className="btn-row">
+            <button type="button" className="btn btn-danger" onClick={() => setConfirming(true)}>Block @{partner}</button>
+            <button type="button" className="btn btn-danger" onClick={onReport}>Report</button>
+          </div>
+        )}
       </section>
       {error && <p className="help help-error" role="alert">{error}</p>}
     </Modal>
