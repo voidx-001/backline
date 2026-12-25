@@ -1,11 +1,15 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
-import { paintStatusBar } from '../lib/rooms'
+import { agreeToInvite, clearInvite, useInvite } from '../lib/invite'
+import { defaultRoom, paintStatusBar } from '../lib/rooms'
 import { supabase, usernameToEmail, USERNAME_RE } from '../lib/supabase'
 
 type Step = 'user' | 'login' | 'signup'
 type FieldName = 'username' | 'password' | 'confirm' | 'adult'
 type Problem = { field: FieldName; text: string }
+
+// iPhone opens links in Safari, never in the installed app.
+const ON_IPHONE = /iPhone|iPad/.test(navigator.userAgent) && !window.matchMedia('(display-mode: standalone)').matches
 
 const message = (err: unknown) => (err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err))
 
@@ -19,11 +23,12 @@ export default function Auth() {
   const [show, setShow] = useState(false)
   const [busy, setBusy] = useState(false)
   const [problem, setProblem] = useState<Problem | null>(null)
+  const invite = useInvite()?.name
   const form = useRef<HTMLFormElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const name = username.trim().toLowerCase().replace(/^@/, '')
 
-  useEffect(() => { if (page.current) paintStatusBar(page.current) }, [])
+  useEffect(() => { if (page.current) paintStatusBar(page.current) }, [invite])
   useEffect(() => {
     form.current?.querySelector<HTMLInputElement>(step === 'user' ? '[name=username]' : '[name=password]')?.focus()
   }, [step])
@@ -49,6 +54,7 @@ export default function Auth() {
     if (step === 'signup' && !adult) return fail('adult', 'Backline is for people 18 and over.')
 
     setBusy(true)
+    if (step !== 'user') agreeToInvite()
     try {
       if (step === 'user') {
         const { data: taken, error } = await supabase.rpc('username_taken', { u: name })
@@ -83,7 +89,7 @@ export default function Auth() {
   const bind = (field: FieldName) => ({ name: field, id: field, 'aria-invalid': problem?.field === field, 'aria-describedby': `${field}-help` })
 
   return (
-    <div ref={page} className="auth room" data-room="brick">
+    <div ref={page} className="auth room" data-room={invite ? defaultRoom(invite) : 'brick'}>
       <p className="wordmark">Backline</p>
       <div className="auth-art" aria-hidden="true">
         <p className="bubble theirs">are you still coming tonight</p>
@@ -93,10 +99,10 @@ export default function Auth() {
       </div>
       <main className="auth-main">
         <form ref={form} className="stack" onSubmit={submit} noValidate>
-          <h1>{step === 'user' ? 'A room for every friend' : step === 'login' ? `Hey again, ${name}` : `${name} is free`}</h1>
+          <h1>{step === 'user' ? (invite ? `${invite} wants to chat` : 'A room for every friend') : step === 'login' ? `Hey again, ${name}` : `${name} is free`}</h1>
           {step === 'user' ? (
             <>
-              <p className="lede">Private chats, each in its own colour. No phone number, no email.</p>
+              <p className="lede">{invite ? 'Pick a username and your chat opens. No phone number, no email.' : 'Private chats, each in its own colour. No phone number, no email.'}</p>
               <div className="field">
                 <label htmlFor="username">Username</label>
                 <input {...bind('username')} value={username} maxLength={21} autoComplete="username" autoCapitalize="none" autoCorrect="off"
@@ -137,6 +143,8 @@ export default function Auth() {
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? 'One sec' : step === 'user' ? 'Continue' : step === 'login' ? 'Log in' : 'Create account'}
           </button>
+          {step === 'user' && invite && <button type="button" className="btn btn-quiet" onClick={clearInvite}>Skip the invite</button>}
+          {step === 'user' && invite && ON_IPHONE && <p className="help">Already have Backline on your Home Screen? Open it there and add {invite}.</p>}
           {step !== 'user' && <button type="button" className="btn btn-quiet" onClick={() => restart()}>Use a different username</button>}
         </form>
       </main>

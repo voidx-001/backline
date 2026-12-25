@@ -3,7 +3,8 @@ import type { RealtimeChannel, Session } from '@supabase/supabase-js'
 import { Plus, X } from 'lucide-react'
 import ChatInfo from '../components/ChatInfo'
 import ChatView, { type ChatMsg, type LoadState } from '../components/ChatView'
-import CopyName from '../components/CopyName'
+import InviteAsk from '../components/InviteAsk'
+import InviteCard from '../components/InviteCard'
 import NewChat from '../components/NewChat'
 import RecoveryCode from '../components/RecoveryCode'
 import Settings from '../components/Settings'
@@ -16,6 +17,7 @@ import {
 } from '../lib/messages'
 import { defaultRoom, isRoom, paintStatusBar, pickedRooms, setRoom, type Room } from '../lib/rooms'
 import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
+import { clearInvite, useInvite } from '../lib/invite'
 import { refreshPush } from '../lib/push'
 import { checkPeer, markReadNow, setVerified, type PeerState } from '../lib/local'
 
@@ -26,12 +28,12 @@ const NO_PEER: Peer = { key: null, state: null }
 const isLive = (m: Msg, now: number) => !m.expires_at || new Date(m.expires_at).getTime() > now
 
 /** Before there are any chats: your own room, with the one thing to do in it. */
-function MyRoom({ username }: { username: string }) {
+function MyRoom({ username, accepting, onAccepting }: { username: string; accepting: boolean; onAccepting: (on: boolean) => void }) {
   return (
     <section className="my-room room" data-room={defaultRoom(username)}>
       <h2>It’s quiet in here, {username}</h2>
-      <p>Send a friend your username, or add theirs. Your chat gets a colour of its own.</p>
-      <CopyName username={username} />
+      <p>Send a friend your link, or let them scan this. Your chat opens on both sides.</p>
+      <InviteCard username={username} accepting={accepting} onAccepting={onAccepting} />
     </section>
   )
 }
@@ -63,6 +65,7 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
   const [panel, setPanel] = useState<'new' | 'you' | 'info' | 'code' | null>(null)
   const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
+  const invite = useInvite()
 
   const convsRef = useRef<Conversation[]>([])
   const unreadRef = useRef<Record<string, number>>({})
@@ -406,7 +409,7 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
           )}
           {!sorted && !listError && <div className="skeleton skeleton-list" aria-label="Loading chats"><i /><i /><i /></div>}
           {sorted?.length === 0 && (
-            <MyRoom username={username} />
+            <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} />
           )}
           {!!sorted?.length && (
             <ul>
@@ -445,7 +448,7 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
             msgs={msgs.filter((m) => isLive(m, now))} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
             timer={vanish} now={now} getDraft={() => drafts.current[chat.conversation_id] ?? ''}
             onDraft={onDraft} onSend={send} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} />
-        ) : sorted?.length === 0 ? <MyRoom username={username} /> : <div className="note"><p>{sorted ? 'Pick a chat to open its room' : ''}</p></div>}
+        ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} /> : <div className="note"><p>{sorted ? 'Pick a chat to open its room' : ''}</p></div>}
       </main>
 
       <div className="toasts" role="status">
@@ -458,9 +461,12 @@ export default function Shell({ session, notice, onStaleKey }: { session: Sessio
         )}
       </div>
 
-      {panel === 'new' && <NewChat onConnect={connect} onClose={() => setPanel(null)} />}
+      {panel === 'new' && <NewChat username={username} accepting={accepting} onAccepting={setAcceptingState} onConnect={connect} onClose={() => setPanel(null)} />}
       {panel === 'you' && (
         <Settings me={me} username={username} accepting={accepting} convs={convs ?? []} recovery={recovery} onRecovery={() => setPanel('code')} onAccepting={setAcceptingState} onClose={() => setPanel(null)} />
+      )}
+      {invite && convs && username && (
+        <InviteAsk key={invite.name} name={invite.name} agreed={invite.agreed} own={invite.name === username} onConnect={connect} onDone={clearInvite} />
       )}
       {panel === 'code' && (
         <RecoveryCode me={me} onClose={() => setPanel(null)}

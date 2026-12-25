@@ -12,6 +12,8 @@
   --color-error: light-dark(oklch(50% 0.18 27), oklch(75% 0.14 25));
   --color-scrim: oklch(10% 0.004 60 / 0.55);
   --focus: var(--color-ink);
+  --qr-paper: oklch(98% 0.004 60); /* the same in light and dark: cameras need dark on light */
+  --qr-ink: oklch(20% 0.01 60);
 
   --font-body: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
 

@@ -67,7 +67,8 @@ Cost: web push is free; the function runs once per message, and the Supabase Fre
 
 ## Using it
 
-- **Add a friend** with their exact username. The chat opens straight away.
+- **Invite a friend** with your link or its code. The username sits after a `#`, so it never reaches the server's logs.
+- **Add a friend** with their exact username, or paste their link. The chat opens straight away.
 - **Chat details** (tap the name at the top of a chat): room colour, disappearing messages, safety number, block.
 - **New phone or browser**: log in, then type your recovery code to open your chats there.
 - **You** (tap your initial): recovery code, light or dark, notifications, who can add you, blocked people, key check, log out.

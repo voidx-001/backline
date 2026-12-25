@@ -1,18 +1,25 @@
 import { useState, type FormEvent } from 'react'
 import { contactError } from '../lib/contacts'
-import { USERNAME_RE } from '../lib/supabase'
+import { readName } from '../lib/invite'
+import InviteCard from './InviteCard'
 import Modal from './Modal'
 
-export default function NewChat({ onConnect, onClose }: { onConnect: (username: string) => Promise<void>; onClose: () => void }) {
+export default function NewChat({ username, accepting, onAccepting, onConnect, onClose }: {
+  username: string
+  accepting: boolean
+  onAccepting: (on: boolean) => void
+  onConnect: (username: string) => Promise<void>
+  onClose: () => void
+}) {
   const [value, setValue] = useState('')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
-  const name = value.trim().replace(/^@/, '').toLowerCase()
 
   async function submit(e: FormEvent) {
     e.preventDefault()
     if (busy) return
-    if (!USERNAME_RE.test(name)) return setError('Usernames are 3 to 20 letters, numbers or underscores.')
+    const name = readName(value)
+    if (!name) return setError('Usernames are 3 to 20 letters, numbers or underscores.')
     setBusy(true)
     setError('')
     try { await onConnect(name) } catch (err) { setError(contactError(err)); setBusy(false) }
@@ -22,8 +29,8 @@ export default function NewChat({ onConnect, onClose }: { onConnect: (username: 
     <Modal title="Add a friend" onClose={onClose}>
       <form className="stack" onSubmit={submit} noValidate>
         <div className="field">
-          <label htmlFor="friend">Their exact username</label>
-          <input id="friend" name="friend" value={value} autoFocus maxLength={21}
+          <label htmlFor="friend">Their username or invite link</label>
+          <input id="friend" name="friend" value={value} autoFocus maxLength={200}
             onChange={(e) => { setValue(e.target.value); setError('') }}
             autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go"
             aria-invalid={!!error} aria-describedby="friend-help" />
@@ -33,6 +40,11 @@ export default function NewChat({ onConnect, onClose }: { onConnect: (username: 
         </div>
         <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Finding them' : 'Start chatting'}</button>
       </form>
+      <section className="group">
+        <h3>Or invite them</h3>
+        <p className="help">They open your link, or point their camera at the code, and your chat starts.</p>
+        <InviteCard username={username} accepting={accepting} onAccepting={onAccepting} />
+      </section>
     </Modal>
   )
 }
