@@ -1,13 +1,13 @@
 {
   "name": "Backline",
   "short_name": "Backline",
-  "description": "Terminal-style end-to-end encrypted messenger. Username only.",
+  "description": "Private chats with no phone number and no email. End-to-end encrypted.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#fafaf9",
+  "theme_color": "#fafaf9",
   "icons": [
     { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
     { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },

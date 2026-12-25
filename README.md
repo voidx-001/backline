@@ -1,11 +1,11 @@
 # Backline
 
-Terminal-style end-to-end encrypted messenger. Username and password only: no phone, no email.
+End-to-end encrypted messenger where every chat is a room with its own colour. Username and password only: no phone, no email.
 
-- Connect with anyone by exact username. Block with one command.
+- Connect with anyone by exact username. Block from the chat details.
 - Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only.
 - Private keys never leave the device. No email means no recovery: lose the keys and the old chats are gone.
-- Safety numbers (`verify`) prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
+- Safety numbers prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
 
 ## Setup
 
@@ -65,6 +65,10 @@ Function tests: `cd supabase/functions/push && deno test --allow-env --allow-rea
 
 Cost: web push is free; the function runs once per message, and the Supabase Free plan includes 500,000 runs a month.
 
-## Commands
+## Using it
 
-Type a username to connect. `help` lists everything: `ls`, `open`, `verify`, `block`, `keys`, `accepting on|off`. Inside a chat: `/vanish`, `/verify`, `/block`, `/exit`.
+- **Add a friend** with their exact username. The chat opens straight away.
+- **Chat details** (tap the name at the top of a chat): room colour, disappearing messages, safety number, block.
+- **You** (tap your initial): light or dark, notifications, who can add you, blocked people, key check, log out.
+
+A chat's colour comes from its id until someone picks one, so both people see the same colour (`src/lib/rooms.ts`). To let people change it, run `supabase/007_rooms.sql` in the SQL Editor. Colours, type and spacing live in `src/tokens.css`.

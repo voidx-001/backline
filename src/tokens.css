@@ -1,0 +1,54 @@
+/* Every colour, face and size in the app. light-dark() picks the scheme set on :root.
+ * The app itself is neutral. Colour belongs to rooms (one per chat), set with data-room. */
+:root {
+  color-scheme: light dark;
+  --color-paper: light-dark(oklch(98.4% 0.002 60), oklch(17% 0.003 60));
+  --color-paper-2: light-dark(oklch(94.8% 0.003 60), oklch(23% 0.004 60));
+  --color-ink: light-dark(oklch(20% 0.005 60), oklch(95% 0.004 60));
+  --color-ink-2: light-dark(oklch(33% 0.005 60), oklch(84% 0.004 60));
+  --color-muted: light-dark(oklch(48% 0.005 60), oklch(71% 0.005 60));
+  --color-rule: light-dark(oklch(90% 0.003 60), oklch(29% 0.004 60));
+  --color-field: light-dark(oklch(60% 0.004 60), oklch(56% 0.004 60));
+  --color-error: light-dark(oklch(50% 0.18 27), oklch(75% 0.14 25));
+  --color-scrim: oklch(10% 0.004 60 / 0.55);
+  --focus: var(--color-ink);
+
+  --font-body: "Bricolage Grotesque Variable", ui-sans-serif, system-ui, sans-serif;
+
+  --text-xs: 0.8125rem; --text-sm: 0.9375rem; --text-md: 1.0625rem;
+  --text-lg: 1.25rem; --text-xl: 1.625rem; --text-2xl: 2.25rem; --text-3xl: 3.5rem;
+  --space-2xs: 4px; --space-xs: 8px; --space-sm: 12px; --space-md: 16px; --space-md2: 20px;
+  --space-lg: 24px; --space-xl: 40px; --space-2xl: 64px;
+  --radius-control: 16px; --radius-block: 16px; --radius-row: 20px; --radius-bubble: 22px; --radius-tail: 6px;
+  --radius-sheet: 28px; --radius-pill: 999px;
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --dur-micro: 120ms; --dur-short: 220ms; --dur-room: 520ms;
+}
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
+
+/* Rooms: h and c pick the paint, the rest is mixed from it. */
+[data-room="brick"] { --h: 34; --c: 0.158; }
+[data-room="toffee"] { --h: 62; --c: 0.098; }
+[data-room="moss"] { --h: 126; --c: 0.096; }
+[data-room="pine"] { --h: 166; --c: 0.08; }
+[data-room="lagoon"] { --h: 222; --c: 0.082; }
+[data-room="cobalt"] { --h: 260; --c: 0.165; }
+[data-room="berry"] { --h: 4; --c: 0.16; }
+[data-room="butter"] { --h: 90; --c: 0.135; }
+[data-room] {
+  --room: light-dark(oklch(48% var(--c) var(--h)), oklch(37% calc(var(--c) * 0.9) var(--h)));
+  --room-theirs: light-dark(oklch(37% calc(var(--c) * 0.8) var(--h)), oklch(25% calc(var(--c) * 0.55) var(--h)));
+  --room-text: light-dark(oklch(97% 0.022 var(--h)), oklch(94% 0.028 var(--h)));
+  --room-soft: light-dark(oklch(91% 0.036 var(--h)), oklch(80% 0.045 var(--h)));
+  --room-mine: var(--room-text);
+  --room-mine-ink: light-dark(oklch(31% calc(var(--c) * 0.65) var(--h)), oklch(25% calc(var(--c) * 0.55) var(--h)));
+}
+[data-room="butter"] {
+  --room: light-dark(oklch(87% 0.135 90), oklch(76% 0.13 87));
+  --room-theirs: light-dark(oklch(95% 0.065 94), oklch(84% 0.095 90));
+  --room-text: oklch(26% 0.05 75);
+  --room-soft: light-dark(oklch(39% 0.06 75), oklch(34% 0.055 75));
+  --room-mine: light-dark(oklch(31% 0.058 75), oklch(25% 0.048 75));
+  --room-mine-ink: oklch(95% 0.065 94);
+}

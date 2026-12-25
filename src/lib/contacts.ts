@@ -1,17 +1,17 @@
 import { supabase } from './supabase'
 
 const MESSAGES: Record<string, string> = {
-  user_not_found: 'no such user',
-  own_name: 'that is you',
-  you_blocked: 'you blocked that user. type: unblock <name>',
-  too_many_requests: 'too many new connections today. try tomorrow',
-  not_authenticated: 'session expired. log in again',
+  user_not_found: 'No one has that username. Check the spelling.',
+  own_name: 'That’s you. Try a friend.',
+  you_blocked: 'You blocked them. Unblock them in your settings first.',
+  too_many_requests: 'That’s a lot of new friends for one day. Try again tomorrow.',
+  not_authenticated: 'You’ve been logged out. Log in again.',
 }
 
 export function contactError(err: unknown): string {
   const msg = err instanceof Error ? err.message : (err as { message?: string })?.message ?? String(err)
   const key = Object.keys(MESSAGES).find((k) => msg.includes(k))
-  return key ? MESSAGES[key] : msg.toLowerCase()
+  return key ? MESSAGES[key] : msg
 }
 
 export type Conversation = { conversation_id: string; partner_username: string; created_at: string }

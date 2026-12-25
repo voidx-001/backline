@@ -31,10 +31,10 @@ async function save(sub: PushSubscription) {
 }
 
 export async function enablePush() {
-  if (!supported()) throw new Error('this browser cannot do push. on iPhone: add Backline to Home Screen first')
-  if (!KEY) throw new Error('push is not configured on this build')
+  if (!supported()) throw new Error('This browser can’t do notifications. On iPhone, add Backline to your Home Screen first.')
+  if (!KEY) throw new Error('Notifications aren’t set up on this version of Backline.')
   const perm = await Notification.requestPermission()
-  if (perm !== 'granted') throw new Error('notifications are blocked in your browser settings')
+  if (perm !== 'granted') throw new Error('Notifications are blocked in your browser settings.')
   const reg = await navigator.serviceWorker.ready
   const sub = (await reg.pushManager.getSubscription()) ??
     (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(KEY) }))

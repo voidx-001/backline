@@ -67,13 +67,25 @@ export async function loadRows(conv: string) {
   return ((data ?? []) as Row[]).reverse()
 }
 
+/** Newest message in a chat, decrypted on this device for the chat list. */
+export async function latestMessage(conv: string, partner: string, me: string): Promise<Msg | null> {
+  const { data, error } = await supabase.from('messages')
+    .select('id, sender, ciphertext, iv, created_at, expires_at')
+    .eq('conversation_id', conv).order('created_at', { ascending: false }).limit(1)
+  if (error) throw error
+  const row = (data as Row[] | null)?.[0]
+  if (!row) return null
+  const [{ identity }, theirs] = await Promise.all([ensureIdentity(me), partnerKey(partner)])
+  return decryptRow(row, me, theirs ? await sharedKey(identity.privateKey, theirs) : null)
+}
+
 export async function decryptRow(row: Row, me: string, key: CryptoKey | null): Promise<Msg> {
   const base = { id: row.id, mine: row.sender === me, created_at: row.created_at, expires_at: row.expires_at }
-  if (!key) return { ...base, text: '[ unreadable ]', ok: false }
+  if (!key) return { ...base, text: 'Can’t open this message', ok: false }
   try {
     return { ...base, text: await decryptText(key, row.ciphertext, row.iv), ok: true }
   } catch {
-    return { ...base, text: '[ unreadable: keys changed ]', ok: false }
+    return { ...base, text: 'Can’t open this message. It was locked with an older key.', ok: false }
   }
 }
 
