@@ -5,15 +5,17 @@ import ChatInfo from '../components/ChatInfo'
 import ChatView, { type ChatMsg, type LoadState } from '../components/ChatView'
 import CopyName from '../components/CopyName'
 import NewChat from '../components/NewChat'
+import RecoveryCode from '../components/RecoveryCode'
 import Settings from '../components/Settings'
 import Block from '../components/Block'
 import { supabase } from '../lib/supabase'
 import { blockUser, connectUser, contactError, myConversations, type Conversation } from '../lib/contacts'
 import {
-  conversationTimer, decryptRow, ensureIdentity, latestMessage, loadRows, partnerKey, sendEncrypted, setTimer, sharedKey, unreadCount,
+  conversationTimer, decryptRow, latestMessage, loadRows, sendEncrypted, setTimer, unreadCount,
   type Msg, type Row,
 } from '../lib/messages'
 import { defaultRoom, isRoom, paintStatusBar, pickedRooms, setRoom, type Room } from '../lib/rooms'
+import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
 import { refreshPush } from '../lib/push'
 import { checkPeer, markReadNow, setVerified, type PeerState } from '../lib/local'
 
@@ -42,7 +44,7 @@ function when(iso: string) {
   return d.toLocaleDateString([], { day: 'numeric', month: 'short' })
 }
 
-export default function Shell({ session, notice }: { session: Session; notice?: string }) {
+export default function Shell({ session, notice, onStaleKey }: { session: Session; notice?: string; onStaleKey: () => void }) {
   const me = session.user.id
   const [username, setUsername] = useState<string>(session.user.user_metadata?.username ?? '')
   const [accepting, setAcceptingState] = useState(true)
@@ -58,7 +60,8 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const [vanish, setVanish] = useState<number | null>(null)
   const [typing, setTyping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const [panel, setPanel] = useState<'new' | 'you' | 'info' | null>(null)
+  const [panel, setPanel] = useState<'new' | 'you' | 'info' | 'code' | null>(null)
+  const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
 
   const convsRef = useRef<Conversation[]>([])
@@ -67,7 +70,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
   const known = useRef<Set<string> | null>(null)
   const started = useRef(false)
   const seq = useRef(0)
-  const key = useRef<CryptoKey | null>(null)
+  const ring = useRef<Ring | null>(null)
   const chatRef = useRef<Conversation | null>(null)
   const opening = useRef(0)
   const ready = useRef(false)
@@ -89,6 +92,19 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
 
   // The key check finishes after the screen opens, so show its result when it arrives.
   useEffect(() => { if (notice) say(notice, { sticky: true }) }, [notice, say])
+
+  const loadRecovery = useCallback(() => { recoveryState(me).then(setRecovery).catch(() => {}) }, [me])
+
+  /** Fetch a chat's keys again. Shows the warning if the friend's key is not the one we had. */
+  const refreshRing = useCallback(async (c: Conversation) => {
+    const next = await chatRing(me, c.partner_username)
+    if (chatRef.current?.conversation_id === c.conversation_id) {
+      ring.current = next
+      const state = next.theirs ? checkPeer(me, c.partner_username, next.theirs) : null
+      setPeer((p) => ({ key: next.theirs, state: state === 'unverified' && p.state === 'changed' ? 'changed' : state }))
+    }
+    return next
+  }, [me])
 
   const loadPreview = useCallback(async (c: Conversation) => {
     try {
@@ -133,8 +149,9 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         if (p) setAcceptingState(p.accepting_requests)
       })
     void refresh()
+    loadRecovery()
     void refreshPush()
-  }, [me, refresh])
+  }, [me, refresh, loadRecovery])
 
   useEffect(() => {
     const poll = setInterval(refresh, 15000)
@@ -177,7 +194,13 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
         const open = chatRef.current
         if (open && open.conversation_id === row.conversation_id) {
           if (!ready.current) { queued.current.push(row); return }
-          const m = await decryptRow(row, me, key.current)
+          let m = await decryptRow(row, me, open.partner_username, ring.current!)
+          if (!m.ok) {
+            // Someone's key changed while this chat was open.
+            const fresh = await refreshRing(open).catch(() => null)
+            if (fresh) m = await decryptRow(row, me, open.partner_username, fresh)
+            if (!m.ok && (await keyState(me, true).catch(() => null))?.kind === 'locked') { onStaleKey(); return }
+          }
           if (chatRef.current?.conversation_id !== row.conversation_id) return
           addMsg(row.conversation_id, m)
           markReadNow(me, open.conversation_id)
@@ -193,7 +216,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
       })
       .subscribe()
     return () => { supabase.removeChannel(ch) }
-  }, [me, addMsg, say, refresh, loadPreview])
+  }, [me, addMsg, say, refresh, loadPreview, refreshRing, onStaleKey])
 
   // ---------- chat ----------
 
@@ -203,7 +226,7 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     if (chatRef.current && ready.current) markReadNow(me, chatRef.current.conversation_id)
     opening.current++
     chatRef.current = null
-    key.current = null
+    ring.current = null
     ready.current = false
     clearTimeout(typingTimer.current)
     setTyping(false)
@@ -234,18 +257,17 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     setToast((t) => (t?.sticky ? t : null))
     if (!history.state?.chat) history.pushState({ chat: true }, '')
     try {
-      const { identity } = await ensureIdentity(me)
-      const theirs = await partnerKey(c.partner_username)
-      const shared = theirs ? await sharedKey(identity.privateKey, theirs) : null
+      const keys = await chatRing(me, c.partner_username)
+      const { theirs } = keys
       const [timer, rows] = await Promise.all([conversationTimer(c.conversation_id), loadRows(c.conversation_id)])
-      const decoded = await Promise.all(rows.map((r) => decryptRow(r, me, shared)))
+      const decoded = await Promise.all(rows.map((r) => decryptRow(r, me, c.partner_username, keys)))
       // Anything that arrived live while the history was loading.
       while (queued.current.length && !stale()) {
-        const m = await decryptRow(queued.current.shift()!, me, shared)
+        const m = await decryptRow(queued.current.shift()!, me, c.partner_username, keys)
         if (!decoded.some((x) => x.id === m.id)) decoded.push(m)
       }
       if (stale()) return
-      key.current = shared
+      ring.current = keys
       ready.current = true
       setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
       setVanish(timer)
@@ -272,10 +294,14 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
     }
   }
 
-  async function deliver(conv: string, shared: CryptoKey, m: ChatMsg, timer: number | null) {
+  async function deliver(c: Conversation, had: Ring, m: ChatMsg, timer: number | null) {
+    const conv = c.conversation_id
     const mark = (patch: Partial<ChatMsg>) => setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, ...patch } : x)))
     try {
-      const id = await sendEncrypted(conv, shared, m.text)
+      // Never lock a message to a key the person hasn't been told about: stop, show the warning, let them retry.
+      const now = await refreshRing(c)
+      if (now.theirs !== had.theirs || !now.current) throw new Error(`${c.partner_username}’s key changed. Open the chat to check.`)
+      const id = await sendEncrypted(conv, now.current, m.text)
       const sent = {
         id, created_at: new Date().toISOString(),
         expires_at: timer ? new Date(Date.now() + timer * 1000).toISOString() : null,
@@ -291,20 +317,20 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
 
   function send(text: string) {
     const c = chatRef.current
-    if (!c || !key.current) return
+    if (!c || !ring.current?.current) return
     const m: ChatMsg = {
       id: `local-${++seq.current}`, mine: true, text, ok: true, status: 'sending',
       created_at: new Date().toISOString(), expires_at: null,
     }
     setMsgs((l) => [...l, m])
-    void deliver(c.conversation_id, key.current, m, vanish)
+    void deliver(c, ring.current, m, vanish)
   }
 
   function retry(m: ChatMsg) {
     const c = chatRef.current
-    if (!c || !key.current) return
+    if (!c || !ring.current?.current) return
     setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, status: 'sending' } : x)))
-    void deliver(c.conversation_id, key.current, m, vanish)
+    void deliver(c, ring.current, m, vanish)
   }
 
   function onDraft(text: string) {
@@ -372,6 +398,12 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
               <button type="button" className="btn btn-small" onClick={() => void refresh()}>Try again</button>
             </div>
           )}
+          {(recovery === 'unsaved' || recovery === 'none') && (
+            <div className="notice">
+              <p>{recovery === 'unsaved' ? 'Save your recovery code. It opens your chats on a new phone.' : 'Lose this device and you lose your chats. A recovery code fixes that.'}</p>
+              <button type="button" className="btn btn-small" onClick={() => setPanel('code')}>{recovery === 'unsaved' ? 'Save it' : 'Make one'}</button>
+            </div>
+          )}
           {!sorted && !listError && <div className="skeleton skeleton-list" aria-label="Loading chats"><i /><i /><i /></div>}
           {sorted?.length === 0 && (
             <MyRoom username={username} />
@@ -428,7 +460,11 @@ export default function Shell({ session, notice }: { session: Session; notice?: 
 
       {panel === 'new' && <NewChat onConnect={connect} onClose={() => setPanel(null)} />}
       {panel === 'you' && (
-        <Settings me={me} username={username} accepting={accepting} convs={convs ?? []} onAccepting={setAcceptingState} onClose={() => setPanel(null)} />
+        <Settings me={me} username={username} accepting={accepting} convs={convs ?? []} recovery={recovery} onRecovery={() => setPanel('code')} onAccepting={setAcceptingState} onClose={() => setPanel(null)} />
+      )}
+      {panel === 'code' && (
+        <RecoveryCode me={me} onClose={() => setPanel(null)}
+          onChanged={(rekeyed) => { loadRecovery(); if (rekeyed && chatRef.current) void refreshRing(chatRef.current) }} />
       )}
       {panel === 'info' && chat && (
         <ChatInfo me={me} partner={chat.partner_username} room={roomOf(chat)} theirKey={peer.key} peer={peer.state} timer={vanish}

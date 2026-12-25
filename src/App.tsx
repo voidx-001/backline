@@ -1,27 +1,34 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import Boot from './screens/Boot'
 import Auth from './screens/Auth'
 import Shell from './screens/Shell'
+import Unlock from './screens/Unlock'
 import { useSession } from './lib/useSession'
 import { supabaseConfigured } from './lib/supabase'
 import { contactError } from './lib/contacts'
-import { ensureIdentity } from './lib/messages'
+import { keyState, type KeyState } from './lib/identity'
+
+type Keys = { uid: string; state: KeyState | null; notice: string }
 
 export default function App() {
   const { session, loading } = useSession()
-  const [notice, setNotice] = useState('')
+  const [keys, setKeys] = useState<Keys | null>(null)
   const uid = session?.user.id
 
-  // Make sure this device has a key (and the server has its public half) right after login.
-  useEffect(() => {
+  // Find out whether this device holds the account's key before showing any chats.
+  const check = useCallback((again: boolean) => {
     if (!uid) return
-    ensureIdentity(uid)
-      .then((r) => { if (r.reset) setNotice('New device, new keys. Older messages can’t be opened here.') })
-      .catch((e) => setNotice(`Your encryption key didn’t set up. ${contactError(e)}`))
+    keyState(uid, again)
+      .then((state) => setKeys({ uid, state, notice: '' }))
+      .catch((e) => setKeys({ uid, state: null, notice: `Your encryption key didn’t load. ${contactError(e)}` }))
   }, [uid])
+  useEffect(() => check(false), [check])
+  const recheck = useCallback(() => check(true), [check])
 
   if (!supabaseConfigured) return <div className="note"><h1>Backline isn’t connected</h1><p>Supabase isn’t configured. Create .env.local first.</p></div>
   if (loading) return <Boot />
   if (!session) return <Auth />
-  return <Shell key={uid} session={session} notice={notice} />
+  if (keys?.uid !== uid) return <Boot />
+  if (keys?.state?.kind === 'locked') return <Unlock me={session.user.id} hasBackup={keys.state.hasBackup} onDone={recheck} />
+  return <Shell key={uid} session={session} notice={keys?.notice} onStaleKey={recheck} />
 }

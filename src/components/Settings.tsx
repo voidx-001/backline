@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { contactError, myBlocks, setAccepting, unblockUser, type Conversation } from '../lib/contacts'
-import { ensureIdentity, partnerKey } from '../lib/messages'
+import { chatRing, keyState, type RecoveryState } from '../lib/identity'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { defaultRoom, paintStatusBar } from '../lib/rooms'
 import { supabase } from '../lib/supabase'
@@ -16,15 +16,23 @@ const PUSH_HELP: Record<PushState, string> = {
   unsupported: 'Not available in this browser. On iPhone, add Backline to your Home Screen and open it from there.',
   unconfigured: 'Notifications aren’t set up on this version of Backline.',
 }
+const RECOVERY_HELP: Record<RecoveryState, string> = {
+  saved: 'Your code opens your chats on a new device. Lost it? Make a new one.',
+  unsaved: 'Your code is ready, but you haven’t saved it yet.',
+  none: 'Without a code, losing this device means losing your chats.',
+  off: 'Recovery codes aren’t switched on yet. Run supabase/008_keys.sql first.',
+}
 const THEMES: [Theme, string][] = [['auto', 'Auto'], ['light', 'Light'], ['dark', 'Dark']]
 
 type KeyLine = { text: string; bad?: boolean }
 
-export default function Settings({ me, username, accepting, convs, onAccepting, onClose }: {
+export default function Settings({ me, username, accepting, convs, recovery, onRecovery, onAccepting, onClose }: {
   me: string
   username: string
   accepting: boolean
   convs: Conversation[]
+  recovery: RecoveryState | null
+  onRecovery: () => void
   onAccepting: (on: boolean) => void
   onClose: () => void
 }) {
@@ -49,17 +57,13 @@ export default function Settings({ me, username, accepting, convs, onAccepting, 
 
   async function checkKeys() {
     const out: KeyLine[] = []
-    const { identity } = await ensureIdentity(me)
-    const { data, error: readError } = await supabase.from('profiles').select('public_key').eq('id', me).single()
-    if (readError) throw readError
-    if (data?.public_key === identity.publicKey) out.push({ text: 'Your key is working.' })
-    else {
-      const { error: uploadError } = await supabase.rpc('set_public_key', { k: identity.publicKey })
-      if (uploadError) throw uploadError
-      out.push({ text: 'Your key was out of date. It’s fixed now.' })
-    }
+    const mine = await keyState(me, true)
+    out.push(mine.kind === 'ready'
+      ? { text: 'Your key is working.' }
+      : { text: 'Your account moved to a key on another device. Close and reopen Backline to fix it.', bad: true })
+    if (mine.kind !== 'ready') return setKeys(out)
     for (const c of convs) {
-      const theirs = await partnerKey(c.partner_username).catch(() => null)
+      const theirs = (await chatRing(me, c.partner_username).catch(() => null))?.theirs
       out.push(theirs
         ? { text: `@${c.partner_username} has a key.` }
         : { text: `@${c.partner_username} has no key. They need to log in again.`, bad: true })
@@ -117,6 +121,16 @@ export default function Settings({ me, username, accepting, convs, onAccepting, 
           </ul>
         )}
       </section>
+
+      {recovery && (
+        <section className="group">
+          <h3>Recovery code</h3>
+          <p className="help">{RECOVERY_HELP[recovery]}</p>
+          {recovery !== 'off' && (
+            <button type="button" className="btn" onClick={onRecovery}>{recovery === 'unsaved' ? 'Show my code' : recovery === 'saved' ? 'Make a new code' : 'Make a recovery code'}</button>
+          )}
+        </section>
+      )}
 
       <section className="group">
         <h3>Encryption</h3>

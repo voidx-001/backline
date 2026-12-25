@@ -4,13 +4,13 @@ End-to-end encrypted messenger where every chat is a room with its own colour. U
 
 - Connect with anyone by exact username. Block from the chat details.
 - Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only.
-- Private keys never leave the device. No email means no recovery: lose the keys and the old chats are gone.
+- Your private key leaves the device only inside a backup locked with your recovery code. The server never sees the code. No email means no other way back: lose the device and the code, and the old chats are gone.
 - Safety numbers prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
 
 ## Setup
 
 1. Create a Supabase project. Turn **off** Authentication > Providers > Email > Confirm email.
-2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`.
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` and `008`. (`006` is for notifications, below.)
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
 4. `npm install` then `npm run dev`.
 
@@ -69,6 +69,7 @@ Cost: web push is free; the function runs once per message, and the Supabase Fre
 
 - **Add a friend** with their exact username. The chat opens straight away.
 - **Chat details** (tap the name at the top of a chat): room colour, disappearing messages, safety number, block.
-- **You** (tap your initial): light or dark, notifications, who can add you, blocked people, key check, log out.
+- **New phone or browser**: log in, then type your recovery code to open your chats there.
+- **You** (tap your initial): recovery code, light or dark, notifications, who can add you, blocked people, key check, log out.
 
 A chat's colour comes from its id until someone picks one, so both people see the same colour (`src/lib/rooms.ts`). To let people change it, run `supabase/007_rooms.sql` in the SQL Editor. Colours, type and spacing live in `src/tokens.css`.

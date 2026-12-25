@@ -4,19 +4,31 @@
 
 const ECDH = { name: 'ECDH', namedCurve: 'P-256' } as const
 
-const b64 = (buf: ArrayBuffer | Uint8Array) => {
+export const b64 = (buf: ArrayBuffer | Uint8Array) => {
   const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf)
   let s = ''
   for (const b of bytes) s += String.fromCharCode(b)
   return btoa(s)
 }
-const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
+export const unb64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0))
 
+/** The private key is handed out once, for the recovery backup. The copy kept on the device can't be read out. */
 export async function generateIdentity() {
-  const pair = await crypto.subtle.generateKey(ECDH, false, ['deriveKey'])
+  const pair = await crypto.subtle.generateKey(ECDH, true, ['deriveKey'])
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey)
   const publicJwk = await crypto.subtle.exportKey('jwk', pair.publicKey)
-  return { privateKey: pair.privateKey, publicKey: JSON.stringify(publicJwk) }
+  return { privateKey: await importIdentity(jwk), publicKey: JSON.stringify(publicJwk), jwk }
 }
+
+export const importIdentity = ({ kty, crv, x, y, d }: JsonWebKey) =>
+  crypto.subtle.importKey('jwk', { kty, crv, x, y, d }, ECDH, false, ['deriveKey'])
+
+/** The message key for one old chat, in a form that can go into a backup. It only opens that chat. */
+export async function wrapUpChatKey(privateKey: CryptoKey, partnerPublic: string) {
+  const pub = await crypto.subtle.importKey('jwk', JSON.parse(partnerPublic), ECDH, false, [])
+  return crypto.subtle.deriveKey({ name: 'ECDH', public: pub }, privateKey, { name: 'AES-GCM', length: 256 }, true, ['decrypt'])
+}
+export const importChatKey = (raw: string) => crypto.subtle.importKey('raw', unb64(raw), 'AES-GCM', true, ['decrypt'])
 
 const aesCache = new WeakMap<CryptoKey, Map<string, CryptoKey>>()
 
@@ -64,7 +76,17 @@ async function idb<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRe
   })
 }
 
-export type Identity = { privateKey: CryptoKey; publicKey: string }
+type KeyPair = { privateKey: CryptoKey; publicKey: string }
+export type Identity = KeyPair & {
+  /** keys this device used before */
+  older?: KeyPair[]
+  /** message keys from private keys that are gone, by the friend's key */
+  chatKeys?: { peer: string; key: CryptoKey }[]
+  /** recovery code, only until the person has saved it */
+  code?: string
+  /** locked backup still waiting to be uploaded */
+  pending?: string
+}
 
 export const loadIdentity = (uid: string) => idb<Identity | undefined>('readonly', (s) => s.get(uid))
 export const saveIdentity = (uid: string, id: Identity) => idb('readwrite', (s) => s.put(id, uid))

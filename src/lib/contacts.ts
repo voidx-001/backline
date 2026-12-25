@@ -5,6 +5,7 @@ const MESSAGES: Record<string, string> = {
   own_name: 'That’s you. Try a friend.',
   you_blocked: 'You blocked them. Unblock them in your settings first.',
   too_many_requests: 'That’s a lot of new friends for one day. Try again tomorrow.',
+  wrong_code: 'That code doesn’t open this account. Check each character.',
   not_authenticated: 'You’ve been logged out. Log in again.',
 }
 
