@@ -37,4 +37,7 @@ export function knownKeys(me: string, peer: string) {
 
 const readKey = (me: string, conv: string) => `backline:read:${me}:${conv}`
 export const lastRead = (me: string, conv: string) => get<string>(readKey(me, conv)) ?? '1970-01-01T00:00:00Z'
-export const markReadNow = (me: string, conv: string) => set(readKey(me, conv), new Date().toISOString())
+/** Everything up to this message has been on screen. Uses the message's own server time, and never goes back. */
+export function markRead(me: string, conv: string, createdAt: string) {
+  if (new Date(createdAt) >= new Date(lastRead(me, conv))) set(readKey(me, conv), createdAt)
+}

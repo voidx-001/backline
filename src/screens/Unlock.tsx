@@ -3,7 +3,7 @@ import { contactError } from '../lib/contacts'
 import { replaceKey, restore } from '../lib/identity'
 import { readCode } from '../lib/recovery'
 import { paintStatusBar } from '../lib/rooms'
-import { supabase } from '../lib/supabase'
+import { logOut } from '../lib/logout'
 
 /** Logged in, but this account's key is on another device. Nothing is replaced until the person says so. */
 export default function Unlock({ me, hasBackup, onDone }: { me: string; hasBackup: boolean; onDone: () => void }) {
@@ -64,7 +64,7 @@ export default function Unlock({ me, hasBackup, onDone }: { me: string; hasBacku
           <button type="button" className="btn btn-quiet" onClick={() => setFresh(true)}>I don’t have that device any more</button>
         </div>
       )}
-      <button type="button" className="btn btn-quiet" onClick={() => void supabase.auth.signOut()}>Log out</button>
+      <button type="button" className="btn btn-quiet" disabled={busy} onClick={() => { setBusy(true); void logOut().finally(() => setBusy(false)) }}>Log out</button>
     </main>
   )
 }

@@ -3,7 +3,7 @@ import { contactError, myBlocks, setAccepting, unblockUser, type Conversation } 
 import { chatRing, keyState, type RecoveryState } from '../lib/identity'
 import { disablePush, enablePush, pushState, type PushState } from '../lib/push'
 import { defaultRoom, paintStatusBar } from '../lib/rooms'
-import { supabase } from '../lib/supabase'
+import { logOut } from '../lib/logout'
 import { applyTheme, getTheme, type Theme } from '../lib/theme'
 import CopyName from './CopyName'
 import Modal from './Modal'
@@ -140,7 +140,7 @@ export default function Settings({ me, username, accepting, convs, recovery, onR
       </section>
 
       {error && <p className="help help-error" role="alert">{error}</p>}
-      <button type="button" className="btn" onClick={() => void supabase.auth.signOut()}>Log out</button>
+      <button type="button" className="btn" disabled={busy} onClick={() => act(logOut)}>Log out</button>
     </Modal>
   )
 }
