@@ -50,3 +50,18 @@ export function readMarks(me: string) {
 export function markRead(me: string, conv: string, createdAt: string) {
   if (new Date(createdAt) >= new Date(lastRead(me, conv))) set(readKey(me, conv), createdAt)
 }
+
+// ---- requests I sent: kept on this device only, so the server never lists them ----
+
+type Sent = { name: string; at: string }
+const sentKey = (me: string) => `backline:sent:${me}`
+export const sentRequests = (me: string) => get<Sent[]>(sentKey(me)) ?? []
+export function rememberSent(me: string, name: string) {
+  const rest = sentRequests(me).filter((s) => s.name !== name)
+  set(sentKey(me), [{ name, at: new Date().toISOString() }, ...rest].slice(0, 50))
+}
+export function forgetSent(me: string, names: string[]) {
+  if (!names.length) return
+  const left = sentRequests(me).filter((s) => !names.includes(s.name))
+  set(sentKey(me), left)
+}

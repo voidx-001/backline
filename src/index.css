@@ -320,6 +320,7 @@ fieldset:disabled .segments { color: var(--color-muted); cursor: not-allowed; }
 .switch:disabled::after { background: var(--color-muted); }
 .plain-list { width: 100%; }
 .plain-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--space-sm); min-height: 48px; }
+.request-actions { display: flex; gap: var(--space-2xs); flex: none; }
 
 .toasts { position: fixed; z-index: 20; inset: calc(72px + env(safe-area-inset-top)) var(--space-md) auto; display: grid; justify-items: center; pointer-events: none; }
 .toast { pointer-events: auto; display: flex; align-items: center; gap: var(--space-xs); max-width: 460px; padding: var(--space-2xs) var(--space-2xs) var(--space-2xs) 20px; border-radius: 26px; background: var(--color-ink); color: var(--color-paper); font-weight: 600; font-size: var(--text-sm); }

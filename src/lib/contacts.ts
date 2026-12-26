@@ -22,6 +22,7 @@ const MESSAGES: Record<string, string> = {
   question_gone: 'This question is gone. There’s a new one in the chat.',
   message_gone: 'That message is gone.',
   wrong_code: 'That code doesn’t open this account. Check each character.',
+  request_not_found: 'That request isn’t waiting any more.',
   not_authenticated: 'You’ve been logged out. Log in again.',
 }
 
@@ -35,7 +36,9 @@ export function contactError(err: unknown): string {
 export const isLimit = (err: unknown) => /slow_down|message_limit/.test((err as { message?: string } | null)?.message ?? '')
 
 export type Conversation = { conversation_id: string; partner_username: string; created_at: string }
-export type Connected = { conversation_id: string; partner_username: string; is_new: boolean }
+/** 'connected': a chat exists or just opened. 'requested': a request went out (also the answer for names that don't exist). */
+export type Connected = { status: 'connected' | 'requested'; conversation_id: string | null; partner_username: string }
+export type Request = { from_username: string; created_at: string }
 
 async function rpc<T>(fn: string, args?: Record<string, unknown>) {
   const { data, error } = await supabase.rpc(fn, args)
@@ -43,10 +46,19 @@ async function rpc<T>(fn: string, args?: Record<string, unknown>) {
   return data as T
 }
 
-export async function connectUser(u: string) {
-  const rows = await rpc<Connected[]>('connect_user', { u })
+/** code: the secret part of their invite link, which opens the chat without a request. */
+export async function connectUser(u: string, code?: string) {
+  const rows = await rpc<Connected[]>('connect_user', code ? { u, link_code: code } : { u })
   return rows[0]
 }
+export const incomingRequests = async () => (await rpc<Request[]>('incoming_requests')) ?? []
+export async function acceptRequest(u: string) {
+  const rows = await rpc<{ conversation_id: string; partner_username: string }[]>('accept_request', { u })
+  return rows[0]
+}
+export const declineRequest = (u: string) => rpc<void>('decline_request', { u })
+export const myInviteCode = () => rpc<string>('my_invite_code')
+export const resetInviteCode = () => rpc<string>('reset_invite_code')
 export const myConversations = async () => (await rpc<Conversation[]>('my_conversations')) ?? []
 export const setAccepting = (on_off: boolean) => rpc<void>('set_accepting', { on_off })
 export const blockUser = (u: string) => rpc<void>('block_user', { u })

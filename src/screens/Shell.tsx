@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
-import { MessageCircleQuestionMark, Plus, X } from 'lucide-react'
+import { MessageCircleQuestionMark, Plus, UserPlus, X } from 'lucide-react'
 import AskFriend from '../components/AskFriend'
 import ChatInfo from '../components/ChatInfo'
 import ChatView, { type LoadState } from '../components/ChatView'
@@ -8,13 +8,14 @@ import type { ChatMsg } from '../components/Thread'
 import InviteAsk from '../components/InviteAsk'
 import InviteCard from '../components/InviteCard'
 import NewChat from '../components/NewChat'
+import Requests from '../components/Requests'
 import Question from '../components/Question'
 import RecoveryCode from '../components/RecoveryCode'
 import ReportForm from '../components/ReportForm'
 import Settings from '../components/Settings'
 import Block from '../components/Block'
 import { supabase } from '../lib/supabase'
-import { blockUser, connectUser, contactError, isLimit, type Conversation } from '../lib/contacts'
+import { blockUser, connectUser, contactError, incomingRequests, isLimit, type Conversation, type Request } from '../lib/contacts'
 import {
   conversationTimer, decryptRow, decryptRows, isCopy, latestMessage, loadRows, sendEncrypted, setTimer,
   type Msg, type Row,
@@ -28,7 +29,7 @@ import { clearInvite, useInvite } from '../lib/invite'
 import { openCrowd, startsWhen, useCrowd, useCrowdNight } from '../lib/crowd'
 import { evidence, reportChat } from '../lib/report'
 import { refreshPush } from '../lib/push'
-import { checkPeer, markRead, NOTHING_READ, setVerified, type PeerState } from '../lib/local'
+import { checkPeer, markRead, NOTHING_READ, setVerified, type PeerState, forgetSent, rememberSent, sentRequests } from '../lib/local'
 
 type Toast = { id: number; text: string; open?: Conversation; sticky?: boolean }
 type Peer = { key: string | null; state: PeerState | null }
@@ -130,7 +131,10 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [vanish, setVanish] = useState<number | null>(null)
   const [typing, setTyping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const [panel, setPanel] = useState<'new' | 'ask' | 'you' | 'info' | 'code' | 'report' | null>(null)
+  const [panel, setPanel] = useState<'new' | 'ask' | 'you' | 'info' | 'code' | 'report' | 'requests' | null>(null)
+  const [requests, setRequests] = useState<Request[]>([])
+  const [sent, setSent] = useState(() => sentRequests(me))
+  const knownRequests = useRef<Set<string> | null>(null)
   const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const invite = useInvite()
@@ -263,8 +267,22 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       void loadTurns(me).then(setTurns).catch(() => {})
       const prev = known.current
       known.current = new Set(list.map((c) => c.conversation_id))
+      // A request this device sent that has become a chat is no longer waiting.
+      const waiting = new Set(sentRequests(me).map((r) => r.name))
+      forgetSent(me, list.map((c) => c.partner_username).filter((n) => waiting.has(n)))
+      setSent(sentRequests(me))
       const added = prev && list.find((c) => !prev.has(c.conversation_id))
-      if (added && added.conversation_id !== open) say(`@${added.partner_username} added you`, { open: added })
+      if (added && added.conversation_id !== open) {
+        say(waiting.has(added.partner_username) ? `@${added.partner_username} accepted your request` : `@${added.partner_username} added you`, { open: added })
+      }
+      // Requests waiting for you. Missing until 017 is run, and the list still works without them.
+      void incomingRequests().then((r) => {
+        const before = knownRequests.current
+        knownRequests.current = new Set(r.map((x) => x.from_username))
+        setRequests(r)
+        const fresh = before && r.find((x) => !before.has(x.from_username))
+        if (fresh && !added) say(`@${fresh.from_username} wants to chat`)
+      }).catch(() => {})
       list.forEach((c, i) => {
         const id = c.conversation_id
         const changed = c.last_id === undefined ? counts[i] !== (before[id] ?? 0) : c.last_id && c.last_id !== previewed.current.get(id)
@@ -561,12 +579,28 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   })
   useEffect(() => { if (convs) openWanted() }, [convs])
 
-  async function connect(name: string) {
-    const r = await connectUser(name)
+  async function connect(name: string, code?: string) {
+    const r = await connectUser(name, code)
+    if (r.status === 'requested' || !r.conversation_id) {
+      rememberSent(me, r.partner_username)
+      setSent(sentRequests(me))
+      setPanel(null)
+      say(`Request sent to @${r.partner_username}. The chat opens when they accept.`)
+      return
+    }
+    forgetSent(me, [r.partner_username])
     known.current?.add(r.conversation_id) // you added them, so no "added you" message
     const list = await refresh()
     setPanel(null)
     const c = list?.find((x) => x.conversation_id === r.conversation_id)
+    if (c) await openChat(c)
+  }
+
+  async function accepted(conversationId: string) {
+    known.current?.add(conversationId) // you accepted, so no "added you" message
+    const list = await refresh()
+    setPanel(null)
+    const c = list?.find((x) => x.conversation_id === conversationId)
     if (c) await openChat(c)
   }
 
@@ -618,6 +652,14 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
             </div>
           )}
           <NightRow />
+          {(requests.length > 0 || sent.length > 0) && (
+            <button type="button" className={`row ask-row${requests.length ? ' row-unread' : ''}`} onClick={() => setPanel('requests')}>
+              <span className="ask-mark" aria-hidden="true"><UserPlus /></span>
+              <span className="row-name">Requests</span>
+              <span className="row-text">{requests.length ? `${requests.length} waiting for you` : `You asked ${sent.length === 1 ? sent[0].name : `${sent.length} people`}`}</span>
+              {requests.length > 0 && <span className="count" aria-label={`${requests.length} waiting`}>{requests.length}</span>}
+            </button>
+          )}
           {onAsk && !!sorted?.length && (
             <button type="button" className="row ask-row" onClick={onAsk}>
               <span className="ask-mark" aria-hidden="true"><MessageCircleQuestionMark /></span>
@@ -688,13 +730,16 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         )}
       </div>
 
+      {panel === 'requests' && (
+        <Requests incoming={requests} sent={sent} onAccepted={accepted} onChanged={refresh} onClose={() => setPanel(null)} />
+      )}
       {panel === 'new' && <NewChat username={username} accepting={accepting} onAccepting={setAcceptingState} onConnect={connect} onClose={() => setPanel(null)} />}
       {panel === 'ask' && <AskFriend me={me} username={username} onClose={() => setPanel(null)} />}
       {panel === 'you' && (
         <Settings me={me} username={username} accepting={accepting} convs={convs ?? []} recovery={recovery} onRecovery={() => setPanel('code')} onAccepting={setAcceptingState} onClose={() => setPanel(null)} />
       )}
       {invite && convs && username && (
-        <InviteAsk key={invite.name} name={invite.name} agreed={invite.agreed} own={invite.name === username} onConnect={connect} onDone={clearInvite} />
+        <InviteAsk key={invite.name} name={invite.name} code={invite.code} agreed={invite.agreed} own={invite.name === username} onConnect={connect} onDone={clearInvite} />
       )}
       {panel === 'code' && (
         <RecoveryCode me={me} onClose={() => setPanel(null)}

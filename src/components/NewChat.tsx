@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { contactError } from '../lib/contacts'
-import { readName } from '../lib/invite'
+import { readCode, readName } from '../lib/invite'
 import InviteCard from './InviteCard'
 import Modal from './Modal'
 
@@ -8,7 +8,7 @@ export default function NewChat({ username, accepting, onAccepting, onConnect, o
   username: string
   accepting: boolean
   onAccepting: (on: boolean) => void
-  onConnect: (username: string) => Promise<void>
+  onConnect: (username: string, code?: string) => Promise<void>
   onClose: () => void
 }) {
   const [value, setValue] = useState('')
@@ -22,7 +22,7 @@ export default function NewChat({ username, accepting, onAccepting, onConnect, o
     if (!name) return setError('Usernames are 3 to 20 letters, numbers or underscores.')
     setBusy(true)
     setError('')
-    try { await onConnect(name) } catch (err) { setError(contactError(err)); setBusy(false) }
+    try { await onConnect(name, readCode(value)) } catch (err) { setError(contactError(err)); setBusy(false) }
   }
 
   return (
@@ -35,10 +35,10 @@ export default function NewChat({ username, accepting, onAccepting, onConnect, o
             autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} enterKeyHint="go"
             aria-invalid={!!error} aria-describedby="friend-help" />
           <p id="friend-help" className={error ? 'help help-error' : 'help'} role={error ? 'alert' : undefined}>
-            {error || 'The chat opens straight away.'}
+            {error || 'They get a request, and the chat opens when they accept. With their invite link it opens straight away.'}
           </p>
         </div>
-        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Finding them' : 'Start chatting'}</button>
+        <button type="submit" className="btn btn-primary" disabled={busy}>{busy ? 'Sending' : 'Send a request'}</button>
       </form>
       <section className="group">
         <h3>Or invite them</h3>

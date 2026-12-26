@@ -30,6 +30,11 @@ export function payloadFor(conversationId: string) {
   return JSON.stringify({ title: 'New message', tag: conversationId })
 }
 
+// A new message request. Same rule: no username, nothing about who asked.
+export function requestPayload() {
+  return JSON.stringify({ title: 'New request', body: 'open BACKLINE to accept or decline', tag: 'request' })
+}
+
 export async function sendPush(sub: Subscription, payload: string, vapid: Vapid): Promise<Result> {
   try {
     await webpush.sendNotification(
