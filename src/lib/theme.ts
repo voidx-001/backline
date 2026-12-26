@@ -8,7 +8,7 @@ export function getTheme(): Theme {
 }
 
 /** The browser bar and iPhone status bar colour: the paper colour of the scheme in use (src/tokens.css). */
-const BAR = { light: '#fbf9f8', dark: '#100f0e' }
+const BAR = { light: '#fcfcfd', dark: '#0b0b0d' }
 
 function syncBar(t: Theme) {
   document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
