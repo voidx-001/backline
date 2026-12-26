@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { countdown, forgetCrowd, startsWhen, useCrowd, useCrowdNight, useNow } from '../lib/crowd'
+import { useAsk, writeAnswer } from '../lib/ask'
 import { agreeToInvite, clearInvite, useInvite } from '../lib/invite'
 import { defaultRoom, paintStatusBar } from '../lib/rooms'
 import { accountError, logIn, signUp } from '../lib/account'
@@ -27,9 +28,10 @@ export default function Auth() {
   const [problem, setProblem] = useState<Problem | null>(null)
   const asked = useInvite()?.name
   const link = useCrowd()
-  const { data: found } = useCrowdNight(link?.open ? link.slug : undefined)
+  const question = useAsk() // they've answered a friend's question, and this is the last step
+  const { data: found } = useCrowdNight(link?.open && !question ? link.slug : undefined)
   const crowd = found?.crowd
-  const invite = crowd ? undefined : asked
+  const invite = crowd || question ? undefined : asked
   const now = useNow() + (found?.offset ?? 0)
   const wait = crowd?.night ? new Date(crowd.night.starts_at).getTime() - now : 0
   const minutes = crowd?.night ? Math.max(1, Math.round(crowd.night.chat_seconds / 60)) : 5
@@ -37,7 +39,7 @@ export default function Auth() {
   const page = useRef<HTMLDivElement>(null)
   const name = username.trim().toLowerCase().replace(/^@/, '')
 
-  useEffect(() => { if (page.current) paintStatusBar(page.current) }, [invite, crowd])
+  useEffect(() => { if (page.current) paintStatusBar(page.current) }, [invite, crowd, question])
   useEffect(() => {
     form.current?.querySelector<HTMLInputElement>(step === 'user' ? '[name=username]' : '[name=password]')?.focus()
   }, [step])
@@ -90,24 +92,26 @@ export default function Auth() {
   const bind = (field: FieldName) => ({ name: field, id: field, 'aria-invalid': problem?.field === field, 'aria-describedby': `${field}-help` })
 
   return (
-    <div ref={page} className="auth room" data-room={crowd ? crowd.room : invite ? defaultRoom(invite) : 'brick'}>
+    <div ref={page} className="auth room" data-room={question?.from ? defaultRoom(question.from) : crowd ? crowd.room : invite ? defaultRoom(invite) : 'brick'}>
       <p className="wordmark">Backline</p>
       {crowd ? (
         <div className="auth-art">{wait > 0 && <p className="big-time" role="timer">{countdown(wait)}</p>}</div>
       ) : (
       <div className="auth-art" aria-hidden="true">
+        {question?.answer ? <p className="bubble mine">{question.answer}</p> : <>
         <p className="bubble theirs">are you still coming tonight</p>
         <p className="bubble mine">leaving in 10</p>
         <p className="bubble mine">save me a seat</p>
         <p className="bubble theirs">already did. window side</p>
+        </>}
       </div>
       )}
       <main className="auth-main">
         <form ref={form} className="stack" onSubmit={submit} noValidate>
-          <h1>{step === 'user' ? (crowd ? crowd.name : invite ? `${invite} wants to chat` : 'A room for every friend') : step === 'login' ? `Hey again, ${name}` : `${name} is free`}</h1>
+          <h1>{step === 'user' ? (question ? 'Your answer is locked in' : crowd ? crowd.name : invite ? `${invite} wants to chat` : 'A room for every friend') : step === 'login' ? `Hey again, ${name}` : `${name} is free`}</h1>
           {step === 'user' ? (
             <>
-              <p className="lede">{crowd
+              <p className="lede">{question ? `Pick a username and a password to see what ${question.from} said.` : crowd
                 ? `${crowd.night ? (wait > 0 ? `${startsWhen(crowd.night.starts_at)}.` : 'On now.') : 'No night is planned yet.'} Meet someone random from this crowd for ${minutes === 1 ? 'a minute' : `${minutes} minutes`}, under a nickname. Pick a username to join. Only people you keep will see it.`
                 : invite ? 'Pick a username and a password, and your chat opens.' : 'Private chats, each in its own colour. All you need is a username and a password.'}</p>
               <div className="field">
@@ -151,6 +155,7 @@ export default function Auth() {
           <button type="submit" className="btn btn-primary" disabled={busy}>
             {busy ? 'One sec' : step === 'user' ? 'Continue' : step === 'login' ? 'Log in' : 'Create account'}
           </button>
+          {step === 'user' && question && <button type="button" className="btn btn-quiet" onClick={() => writeAnswer(undefined, question.from ?? '')}>Change my answer</button>}
           {step === 'user' && crowd && <button type="button" className="btn btn-quiet" onClick={forgetCrowd}>Just use Backline</button>}
           {step === 'user' && invite && <button type="button" className="btn btn-quiet" onClick={clearInvite}>Skip the invite</button>}
           {step === 'user' && invite && ON_IPHONE && <p className="help">Already have Backline on your Home Screen? Open it there and add {invite}.</p>}

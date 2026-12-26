@@ -54,7 +54,7 @@ svg.lucide { width: 22px; height: 22px; flex: none; }
   .room .btn-primary:not(:disabled):hover, .my-room .btn:not(:disabled):hover { background: var(--room-soft); }
 }
 .btn:not(:disabled):active { scale: 0.97; }
-.btn-row { display: flex; flex-wrap: wrap; gap: var(--space-xs); }
+.btn-row { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-xs); }
 .icon-btn { display: grid; place-items: center; width: 44px; height: 44px; flex: none; border-radius: var(--radius-pill); }
 .icon-btn:disabled { cursor: not-allowed; }
 
@@ -67,6 +67,9 @@ svg.lucide { width: 22px; height: 22px; flex: none; }
 }
 .field input:not([type="checkbox"]):focus-visible { outline-offset: -2px; }
 .field input[aria-invalid="true"] { border-color: var(--color-error); }
+.field textarea { width: 100%; min-height: 96px; max-height: 240px; padding: var(--space-sm) var(--space-md); resize: none; field-sizing: content; background: var(--color-paper-2); border: 1px solid var(--color-field); border-radius: var(--radius-control); }
+.field textarea:focus-visible { outline-offset: -2px; }
+.room .field textarea { background: var(--room-theirs); border-color: var(--room-soft); }
 .with-btn { position: relative; }
 .with-btn input { padding-right: 56px !important; }
 .with-btn .icon-btn { position: absolute; right: 4px; top: 4px; }
@@ -135,6 +138,28 @@ svg.lucide { width: 22px; height: 22px; flex: none; }
 .invite { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-sm); }
 .qr { display: block; width: 184px; height: 184px; border-radius: var(--radius-row); background: var(--qr-paper); fill: var(--qr-ink); }
 @media (max-height: 760px) and (max-width: 59.99rem) { .my-room .qr { display: none; } }
+
+/* Questions: you answer, they answer, then both open */
+.asked { flex: 1; min-width: 0; font-size: var(--text-xl); font-weight: 600; line-height: 1.15; letter-spacing: -0.02em; text-wrap: balance; }
+.asked-row { display: flex; align-items: flex-start; gap: var(--space-sm); min-height: 60px; }
+.answers { width: 100%; display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-2xs); }
+.answers .who { padding-inline: var(--space-xs); font-size: var(--text-sm); }
+.answers .who.mine { margin-top: var(--space-xs); }
+.answers .mine { align-self: flex-end; }
+.modal .answers .bubble { background: var(--color-paper-2); color: var(--color-ink); }
+.modal .answers .bubble.mine { background: var(--color-ink); color: var(--color-paper); }
+.waiting { width: 100%; display: flex; flex-direction: column; gap: var(--space-lg); }
+.waiting li { display: flex; flex-direction: column; align-items: flex-start; gap: var(--space-xs); }
+.waiting li > p { font-weight: 600; }
+.ask-row { flex: none; margin-bottom: var(--space-2xs); }
+.ask-mark { grid-row: 1 / 3; display: grid; place-items: center; width: 52px; height: 52px; border-radius: var(--radius-block); background: var(--color-ink); color: var(--color-paper); }
+.ask .bubble { max-width: 90%; }
+.today { flex: none; display: flex; flex-direction: column; align-items: flex-start; width: calc(100% - 2 * var(--space-md)); max-width: 780px; margin: 0 auto var(--space-2xs); padding: var(--space-xs) var(--space-md); border-radius: var(--radius-row); background: var(--room-theirs); text-align: left; transition: background-color var(--dur-micro) var(--ease-out); }
+.today-status { font-size: var(--text-xs); color: var(--room-soft); }
+.today-question { font-weight: 600; line-height: 1.3; text-wrap: pretty; }
+.today-turn { background: var(--room-mine); color: var(--room-mine-ink); }
+.today-turn .today-status { color: inherit; }
+.door-name small { display: block; margin-top: var(--space-2xs); font-size: var(--text-xs); font-weight: 500; line-height: 1.3; }
 
 /* Doors: the rooms themselves, when none is open on a big screen */
 .doors { width: 100%; max-width: 960px; margin: auto; padding: var(--space-xl); display: flex; flex-direction: column; gap: var(--space-lg); }

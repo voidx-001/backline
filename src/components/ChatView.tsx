@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer, X } from 'lucide-react'
 import type { PeerState } from '../lib/local'
 import type { Room } from '../lib/rooms'
@@ -9,10 +9,12 @@ import Thread, { type ChatMsg } from './Thread'
 export type LoadState = 'loading' | 'ready' | 'error'
 
 export default function ChatView({
-  partner, room, msgs, newFrom, reactions, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onReact, onRetry, onReload, onBack, onInfo, onAcceptKey,
+  partner, room, question, msgs, newFrom, reactions, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onReact, onRetry, onReload, onBack, onInfo, onAcceptKey,
 }: {
   partner: string
   room: Room
+  /** today's question */
+  question?: ReactNode
   msgs: ChatMsg[]
   /** where the new messages start, if there are any */
   newFrom: string | null
@@ -55,10 +57,20 @@ export default function ChatView({
       const line = el.querySelector('.new-line')
       const above = line ? el.getBoundingClientRect().top + 24 - line.getBoundingClientRect().top : 0
       if (above > 0) el.scrollTop -= above
+      atEnd.current = above < 80
       return
     }
     if ((atEnd.current || last?.status === 'sending')) el.scrollTop = el.scrollHeight
   }, [last?.id, last?.status, typing, state, reactions, reply])
+
+  // Less room, like when the keyboard or today's question appears: stay at the newest message.
+  useEffect(() => {
+    const el = scroller.current
+    if (!el) return
+    const watch = new ResizeObserver(() => { if (atEnd.current) el.scrollTop = el.scrollHeight })
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [])
 
   function onScroll() {
     const el = scroller.current!
@@ -92,6 +104,8 @@ export default function ChatView({
       {state === 'ready' && !hasKey && (
         <div className="notice" role="alert"><p>@{partner} needs to log in to Backline before you can message them.</p></div>
       )}
+
+      {state === 'ready' && hasKey && question}
 
       <div ref={scroller} className="messages" onScroll={onScroll} role="log" aria-label="Messages" aria-busy={state === 'loading'} tabIndex={0}>
         {state === 'loading' && <div className="skeleton" aria-label="Loading messages"><i /><i /><i /><i /></div>}

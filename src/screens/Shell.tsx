@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
-import { Plus, X } from 'lucide-react'
+import { MessageCircleQuestionMark, Plus, X } from 'lucide-react'
+import AskFriend from '../components/AskFriend'
 import ChatInfo from '../components/ChatInfo'
 import ChatView, { type LoadState } from '../components/ChatView'
 import type { ChatMsg } from '../components/Thread'
 import InviteAsk from '../components/InviteAsk'
 import InviteCard from '../components/InviteCard'
 import NewChat from '../components/NewChat'
+import Question from '../components/Question'
 import RecoveryCode from '../components/RecoveryCode'
 import ReportForm from '../components/ReportForm'
 import Settings from '../components/Settings'
@@ -20,6 +22,7 @@ import {
 import { loadInbox } from '../lib/inbox'
 import { defaultRoom, isRoom, paintStatusBar, setRoom, type Room } from '../lib/rooms'
 import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
+import { loadTurns, type Turn } from '../lib/questions'
 import { loadReactions, sendReaction, type Reactions } from '../lib/reactions'
 import { clearInvite, useInvite } from '../lib/invite'
 import { openCrowd, startsWhen, useCrowd, useCrowdNight } from '../lib/crowd'
@@ -36,11 +39,17 @@ const onScreen = () => document.visibilityState === 'visible'
 const isLive = (m: Msg, now: number) => !m.expires_at || new Date(m.expires_at).getTime() > now
 
 /** Before there are any chats: your own room, with the one thing to do in it. */
-function MyRoom({ username, accepting, onAccepting, onAdd }: { username: string; accepting: boolean; onAccepting: (on: boolean) => void; onAdd: () => void }) {
+function MyRoom({ username, accepting, onAccepting, onAdd, onAsk }: { /** missing when questions aren't switched on */ onAsk?: () => void; username: string; accepting: boolean; onAccepting: (on: boolean) => void; onAdd: () => void }) {
   return (
     <section className="my-room room" data-room={defaultRoom(username)}>
       <h2>It’s quiet in here, {username}</h2>
-      <p>Send a friend your link, or let them scan this. Your chat opens on both sides.</p>
+      {onAsk && (
+        <>
+          <p>Answer a question about a friend and send it to them. They have to answer too before either of you sees anything.</p>
+          <button type="button" className="btn" onClick={onAsk}><MessageCircleQuestionMark aria-hidden="true" />Ask a friend</button>
+        </>
+      )}
+      <p>{onAsk ? 'Or let them scan this. Your chat opens on both sides.' : 'Send a friend your link, or let them scan this. Your chat opens on both sides.'}</p>
       <InviteCard username={username} accepting={accepting} onAccepting={onAccepting} />
       <button type="button" className="btn btn-quiet" onClick={onAdd}>I know their username</button>
     </section>
@@ -48,7 +57,7 @@ function MyRoom({ username, accepting, onAccepting, onAdd }: { username: string;
 }
 
 /** On a big screen with no chat open: every room as a painted door. The handle turns into the unread count. */
-function Doors({ rooms }: { rooms: { id: string; name: string; room: Room; unread: number; onOpen: () => void }[] }) {
+function Doors({ rooms }: { rooms: { id: string; name: string; room: Room; unread: number; /** something to answer or look at */ turn: string; onOpen: () => void }[] }) {
   return (
     <section className="doors" aria-labelledby="doors-title">
       <h2 id="doors-title">Whose room?</h2>
@@ -56,7 +65,7 @@ function Doors({ rooms }: { rooms: { id: string; name: string; room: Room; unrea
         {rooms.map((r) => (
           <li key={r.id}>
             <button type="button" className="door room" data-room={r.room} onClick={r.onOpen}>
-              <span className="door-name">{r.name}</span>
+              <span className="door-name">{r.name}{r.turn && <small>{r.turn}</small>}</span>
               {r.unread > 0 ? <span className="count" aria-label={`${r.unread} unread`}>{r.unread > 99 ? '99+' : r.unread}</span> : <i aria-hidden="true" />}
             </button>
           </li>
@@ -75,6 +84,8 @@ function mergeHistory(shown: ChatMsg[], history: Msg[]): ChatMsg[] {
   const older = (m: ChatMsg) => !m.status && time(m) < time(history[0])
   return [...rest.filter(older), ...history, ...rest.filter((m) => !older(m))]
 }
+
+const turnText = (t: Turn | undefined) => (t?.state === 'turn' ? 'Answered your question. Your turn' : t?.state === 'ready' ? 'You both answered. Take a look' : '')
 
 function when(iso: string) {
   const d = new Date(iso)
@@ -108,6 +119,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [listError, setListError] = useState('')
   const [unread, setUnread] = useState<Record<string, number>>({})
   const [previews, setPreviews] = useState<Record<string, Msg | null>>({})
+  const [turns, setTurns] = useState<Record<string, Turn> | null>(null)
   const [rooms, setRooms] = useState<Record<string, Room>>({})
   const [chat, setChat] = useState<Conversation | null>(null)
   const [msgs, setMsgs] = useState<ChatMsg[]>([])
@@ -118,7 +130,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [vanish, setVanish] = useState<number | null>(null)
   const [typing, setTyping] = useState(false)
   const [now, setNow] = useState(() => Date.now())
-  const [panel, setPanel] = useState<'new' | 'you' | 'info' | 'code' | 'report' | null>(null)
+  const [panel, setPanel] = useState<'new' | 'ask' | 'you' | 'info' | 'code' | 'report' | null>(null)
   const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
   const invite = useInvite()
@@ -248,6 +260,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setUnread(unreadRef.current)
       setListError('')
       if (picked) setRooms(picked)
+      void loadTurns(me).then(setTurns).catch(() => {})
       const prev = known.current
       known.current = new Set(list.map((c) => c.conversation_id))
       const added = prev && list.find((c) => !prev.has(c.conversation_id))
@@ -435,6 +448,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           if (isRoom(payload?.room)) setRooms((r) => ({ ...r, [c.conversation_id]: payload.room }))
         })
         // Only a nudge: the timer itself always comes from the server.
+        .on('broadcast', { event: 'question' }, () => { void refresh() })
         .on('broadcast', { event: 'react' }, () => { void syncReactions() })
         .on('broadcast', { event: 'timer' }, () => { void syncTimer(c).catch(() => {}) })
         .subscribe()
@@ -564,11 +578,14 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     await refresh()
   }
 
+  const onAsk = turns ? () => setPanel('ask') : undefined
   const newest = (c: Conversation) => previews[c.conversation_id]?.created_at ?? c.created_at
   const sorted = convs && [...convs].sort((a, b) => newest(b).localeCompare(newest(a)))
 
   function previewText(c: Conversation) {
     const m = previews[c.conversation_id]
+    const turn = turnText(turns?.[c.conversation_id])
+    if (turn && !unread[c.conversation_id]) return turn
     if (m === undefined) return ''
     if (!m) return 'No messages yet'
     if (!isLive(m, now)) return 'Message disappeared'
@@ -601,19 +618,27 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
             </div>
           )}
           <NightRow />
+          {onAsk && !!sorted?.length && (
+            <button type="button" className="row ask-row" onClick={onAsk}>
+              <span className="ask-mark" aria-hidden="true"><MessageCircleQuestionMark /></span>
+              <span className="row-name">Ask a friend</span>
+              <span className="row-text">You answer, they answer, then you both see</span>
+            </button>
+          )}
           {!sorted && !listError && <div className="skeleton skeleton-list" aria-label="Loading chats"><i /><i /><i /></div>}
           {sorted?.length === 0 && (
-            <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} />
+            <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} onAsk={onAsk} />
           )}
           {!!sorted?.length && (
             <ul>
               {sorted.map((c) => {
                 const n = unread[c.conversation_id] ?? 0
+                const lit = n > 0 || !!turnText(turns?.[c.conversation_id])
                 const m = previews[c.conversation_id]
                 const at = m === undefined ? undefined : m?.created_at ?? c.created_at
                 return (
                   <li key={c.conversation_id}>
-                    <button type="button" className={`row${n ? ' row-unread room' : ''}`} data-room={n ? roomOf(c) : undefined} aria-current={chat?.conversation_id === c.conversation_id || undefined}
+                    <button type="button" className={`row${lit ? ' row-unread room' : ''}`} data-room={lit ? roomOf(c) : undefined} aria-current={chat?.conversation_id === c.conversation_id || undefined}
                       onClick={(e) => {
                         if (chatRef.current?.conversation_id === c.conversation_id) return
                         const box = e.currentTarget.getBoundingClientRect()
@@ -637,12 +662,18 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       <main className="main">
         {chat ? (
           <ChatView key={chat.conversation_id} partner={chat.partner_username} room={roomOf(chat)}
+            question={turns && (
+              <Question me={me} conv={chat.conversation_id} partner={chat.partner_username}
+                signal={`${turns[chat.conversation_id]?.id}:${turns[chat.conversation_id]?.state === 'ready' ? 'seen' : turns[chat.conversation_id]?.state}`}
+                canNudge={!!peer.key} onNudge={() => send('I answered today’s question. Your turn')}
+                onChange={(answered) => { if (answered) channel.current?.send({ type: 'broadcast', event: 'question', payload: {} }); void refresh() }} />
+            )}
             msgs={msgs.filter((m) => isLive(m, now))} newFrom={newFrom} reactions={reactions} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
             timer={vanish} now={now} getDraft={() => drafts.current[chat.conversation_id] ?? ''}
             onDraft={onDraft} onSend={send} onReact={(m, pick) => void react(m, pick)} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} onAcceptKey={() => trust(false)} />
-        ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} /> : sorted && (
+        ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} onAsk={onAsk} /> : sorted && (
           <Doors rooms={sorted.slice(0, 8).map((c) => ({
-            id: c.conversation_id, name: c.partner_username, room: roomOf(c), unread: unread[c.conversation_id] ?? 0, onOpen: () => void openChat(c),
+            id: c.conversation_id, name: c.partner_username, room: roomOf(c), unread: unread[c.conversation_id] ?? 0, turn: turnText(turns?.[c.conversation_id]), onOpen: () => void openChat(c),
           }))} />
         )}
       </main>
@@ -658,6 +689,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       </div>
 
       {panel === 'new' && <NewChat username={username} accepting={accepting} onAccepting={setAcceptingState} onConnect={connect} onClose={() => setPanel(null)} />}
+      {panel === 'ask' && <AskFriend me={me} username={username} onClose={() => setPanel(null)} />}
       {panel === 'you' && (
         <Settings me={me} username={username} accepting={accepting} convs={convs ?? []} recovery={recovery} onRecovery={() => setPanel('code')} onAccepting={setAcceptingState} onClose={() => setPanel(null)} />
       )}

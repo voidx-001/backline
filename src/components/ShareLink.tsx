@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Check, Copy, Share } from 'lucide-react'
 
-export default function ShareLink({ link, text, label }: { link: string; text: string; label: string }) {
+export default function ShareLink({ link, text, label, main }: { link: string; text: string; label: string; /** sending it is the point of the screen */ main?: boolean }) {
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const canShare = typeof navigator.share === 'function'
@@ -18,8 +18,8 @@ export default function ShareLink({ link, text, label }: { link: string; text: s
   return (
     <>
       <div className="btn-row">
-        {canShare && <button type="button" className="btn" onClick={share}><Share aria-hidden="true" />{label}</button>}
-        <button type="button" className="btn" onClick={copy}>
+        {canShare && <button type="button" className={main ? 'btn btn-primary' : 'btn'} onClick={share}><Share aria-hidden="true" />{label}</button>}
+        <button type="button" className={main && !canShare ? 'btn btn-primary' : 'btn'} onClick={copy}>
           {copied ? <Check aria-hidden="true" /> : <Copy aria-hidden="true" />}<span aria-live="polite">{copied ? 'Copied' : 'Copy link'}</span>
         </button>
       </div>
