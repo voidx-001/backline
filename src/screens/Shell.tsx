@@ -596,7 +596,10 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     <div className="app" data-chat={chat ? 'open' : undefined}>
       <aside className="sidebar">
         <header className="side-head">
-          <h1 className="wordmark">Backline</h1>
+          <div className="side-title">
+            <h1>Chats</h1>
+            <span className="handle">@{username}</span>
+          </div>
           <div className="side-tools">
             <button type="button" className="icon-btn" aria-label="Add a friend" title="Add a friend" onClick={() => setPanel('new')}><Plus aria-hidden="true" /></button>
             <button type="button" className="me" aria-label="Your account and settings" onClick={() => setPanel('you')}>
@@ -619,7 +622,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           )}
           <NightRow />
           {onAsk && !!sorted?.length && (
-            <button type="button" className="row ask-row" onClick={onAsk}>
+            <button type="button" className="row ask-row" data-room="pine" onClick={onAsk}>
               <span className="ask-mark" aria-hidden="true"><MessageCircleQuestionMark /></span>
               <span className="row-name">Ask a friend</span>
               <span className="row-text">You answer, they answer, then you both see</span>

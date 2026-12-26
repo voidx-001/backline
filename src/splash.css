@@ -1,10 +1,10 @@
 /* Splash: loaded straight from index.html so it shows before the app's code and fonts arrive.
  * It has to be a file, not a <style> in the page: the site's security policy (vite.config.ts) blocks inline styles.
  * Colours match src/tokens.css. */
-:root { --splash-paper: #fbf9f8; --splash-ink: #181614; }
-@media (prefers-color-scheme: dark) { :root { --splash-paper: #100f0e; --splash-ink: #f0eeec; } }
-:root[data-theme="light"] { --splash-paper: #fbf9f8; --splash-ink: #181614; }
-:root[data-theme="dark"] { --splash-paper: #100f0e; --splash-ink: #f0eeec; }
+:root { --splash-paper: #fcfcfd; --splash-ink: #181614; }
+@media (prefers-color-scheme: dark) { :root { --splash-paper: #0b0b0d; --splash-ink: #f0eeec; } }
+:root[data-theme="light"] { --splash-paper: #fcfcfd; --splash-ink: #181614; }
+:root[data-theme="dark"] { --splash-paper: #0b0b0d; --splash-ink: #f0eeec; }
 html { background: var(--splash-paper); }
 #splash {
   position: fixed; inset: 0; z-index: 100; display: flex; flex-direction: column; align-items: center; justify-content: center;

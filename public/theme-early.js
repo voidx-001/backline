@@ -5,7 +5,7 @@ try {
   var t = localStorage.getItem('backline:theme')
   if (t === 'light' || t === 'dark') {
     document.documentElement.dataset.theme = t
-    var c = t === 'dark' ? '#100f0e' : '#fbf9f8'
+    var c = t === 'dark' ? '#0b0b0d' : '#fcfcfd'
     document.querySelectorAll('meta[name="theme-color"]').forEach(function (m) { m.content = c })
   }
 } catch { /* no storage: the phone's own setting applies */ }

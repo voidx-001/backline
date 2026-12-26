@@ -21,7 +21,7 @@ FONT = os.path.join(ROOT, 'node_modules/@fontsource-variable/bricolage-grotesque
 OUT = os.path.join(ROOT, 'public/splash')
 
 # Same values as src/tokens.css (--color-paper, --color-ink) and public/favicon.svg.
-PAPER = {'light': '#fbf9f8', 'dark': '#100f0e'}
+PAPER = {'light': '#fcfcfd', 'dark': '#0b0b0d'}
 INK = {'light': '#181614', 'dark': '#f0eeec'}
 ICON = ('#a42e13', '#741b06', '#fff0ec')
 
