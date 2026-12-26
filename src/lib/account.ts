@@ -4,13 +4,9 @@ import { supabase } from './supabase'
 // like an email address, so each username gets an internal ID ending in ".invalid". That ending is
 // reserved for good: nobody can ever own it, so nothing can be delivered there. Nobody is shown it.
 const loginId = (name: string) => `${name.toLowerCase()}@backline.invalid`
-// Accounts made before supabase/014_usernames.sql was run. Remove once everyone has the new version.
-const oldLoginId = (name: string) => `${name.toLowerCase()}@users.backline.app`
 
 export async function logIn(name: string, password: string) {
-  const { error } = await supabase.auth.signInWithPassword({ email: loginId(name), password })
-  if (error?.code !== 'invalid_credentials') return error
-  return (await supabase.auth.signInWithPassword({ email: oldLoginId(name), password })).error
+  return (await supabase.auth.signInWithPassword({ email: loginId(name), password })).error
 }
 
 /** Makes the account and logs in. */

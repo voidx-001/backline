@@ -7,7 +7,8 @@
 -- can own it or receive anything there. All accounts move together, or none do.
 -- Passwords, account ids, chats, messages, keys and logged-in devices are not touched.
 --
--- To undo, run this, then go back to the older app if you need to:
+-- To undo, first put a version of the app live that still knows the old IDs (commit 5e3ecd8), because
+-- the current one can't log anyone in with them. Then run this:
 --   begin;
 --   drop trigger if exists check_login_id on auth.users;
 --   update auth.users set email = replace(email, '@backline.invalid', '@users.backline.app'),
