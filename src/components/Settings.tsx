@@ -71,6 +71,18 @@ export default function Settings({ me, username, accepting, convs, recovery, onR
     setKeys(out)
   }
 
+  // Not saved yet: that comes before anything else here.
+  const urgent = recovery === 'unsaved' || recovery === 'none'
+  const recoverySection = recovery && (
+    <section className="group">
+      <h3>Recovery code</h3>
+      <p className="help">{RECOVERY_HELP[recovery]}</p>
+      {recovery !== 'off' && (
+        <button type="button" className="btn" onClick={onRecovery}>{recovery === 'unsaved' ? 'Show my code' : recovery === 'saved' ? 'Make a new code' : 'Make a recovery code'}</button>
+      )}
+    </section>
+  )
+
   return (
     <Modal title="You" onClose={onClose}>
       <div className="person">
@@ -78,6 +90,8 @@ export default function Settings({ me, username, accepting, convs, recovery, onR
         <p className="person-name">{username}</p>
         <CopyName username={username} />
       </div>
+
+      {urgent && recoverySection}
 
       <fieldset className="group">
         <legend>Look</legend>
@@ -122,15 +136,7 @@ export default function Settings({ me, username, accepting, convs, recovery, onR
         )}
       </section>
 
-      {recovery && (
-        <section className="group">
-          <h3>Recovery code</h3>
-          <p className="help">{RECOVERY_HELP[recovery]}</p>
-          {recovery !== 'off' && (
-            <button type="button" className="btn" onClick={onRecovery}>{recovery === 'unsaved' ? 'Show my code' : recovery === 'saved' ? 'Make a new code' : 'Make a recovery code'}</button>
-          )}
-        </section>
-      )}
+      {recovery && !urgent && recoverySection}
 
       <section className="group">
         <h3>Encryption</h3>

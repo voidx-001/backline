@@ -119,6 +119,7 @@ export default function Auth() {
             </>
           ) : (
             <>
+              {step === 'signup' && <p className="lede">Make a password and the name is yours.</p>}
               <input type="hidden" name="username" autoComplete="username" value={name} readOnly />
               <div className="field">
                 <label htmlFor="password">Password</label>

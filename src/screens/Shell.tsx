@@ -35,12 +35,32 @@ const onScreen = () => document.visibilityState === 'visible'
 const isLive = (m: Msg, now: number) => !m.expires_at || new Date(m.expires_at).getTime() > now
 
 /** Before there are any chats: your own room, with the one thing to do in it. */
-function MyRoom({ username, accepting, onAccepting }: { username: string; accepting: boolean; onAccepting: (on: boolean) => void }) {
+function MyRoom({ username, accepting, onAccepting, onAdd }: { username: string; accepting: boolean; onAccepting: (on: boolean) => void; onAdd: () => void }) {
   return (
     <section className="my-room room" data-room={defaultRoom(username)}>
       <h2>It’s quiet in here, {username}</h2>
       <p>Send a friend your link, or let them scan this. Your chat opens on both sides.</p>
       <InviteCard username={username} accepting={accepting} onAccepting={onAccepting} />
+      <button type="button" className="btn btn-quiet" onClick={onAdd}>I know their username</button>
+    </section>
+  )
+}
+
+/** On a big screen with no chat open: every room as a painted door. The handle turns into the unread count. */
+function Doors({ rooms }: { rooms: { id: string; name: string; room: Room; unread: number; onOpen: () => void }[] }) {
+  return (
+    <section className="doors" aria-labelledby="doors-title">
+      <h2 id="doors-title">Whose room?</h2>
+      <ul>
+        {rooms.map((r) => (
+          <li key={r.id}>
+            <button type="button" className="door room" data-room={r.room} onClick={r.onOpen}>
+              <span className="door-name">{r.name}</span>
+              {r.unread > 0 ? <span className="count" aria-label={`${r.unread} unread`}>{r.unread > 99 ? '99+' : r.unread}</span> : <i aria-hidden="true" />}
+            </button>
+          </li>
+        ))}
+      </ul>
     </section>
   )
 }
@@ -90,6 +110,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [rooms, setRooms] = useState<Record<string, Room>>({})
   const [chat, setChat] = useState<Conversation | null>(null)
   const [msgs, setMsgs] = useState<ChatMsg[]>([])
+  const [newFrom, setNewFrom] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [peer, setPeer] = useState<Peer>(NO_PEER)
   const [vanish, setVanish] = useState<number | null>(null)
@@ -349,6 +370,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
 
   async function openChat(c: Conversation) {
     leave()
+    const unseen = unreadRef.current[c.conversation_id] ?? 0
     const token = ++opening.current
     const stale = () => token !== opening.current
     chatRef.current = c
@@ -376,6 +398,8 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
       showTimer(secs)
       setMsgs(decoded)
+      const first = unseen ? decoded.filter((m) => !m.mine).slice(-unseen)[0]?.id : undefined
+      setNewFrom(first && first !== decoded[0].id ? first : null) // a chat that's all new needs no line
       setPreviews((p) => ({ ...p, [c.conversation_id]: decoded.at(-1) ?? null }))
       setLoadState('ready')
       markSeen(decoded)
@@ -430,6 +454,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       created_at: new Date().toISOString(), expires_at: null,
     }
     setMsgs((l) => [...l, m])
+    setNewFrom(null) // answering means they've caught up
     void deliver(c, ring.current, m, vanish)
   }
 
@@ -517,9 +542,12 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       <aside className="sidebar">
         <header className="side-head">
           <h1 className="wordmark">Backline</h1>
-          <button type="button" className="me" aria-label="Your account and settings" onClick={() => setPanel('you')}>
-            <Block name={username} room={defaultRoom(username)} className="block-sm" />
-          </button>
+          <div className="side-tools">
+            <button type="button" className="icon-btn" aria-label="Add a friend" title="Add a friend" onClick={() => setPanel('new')}><Plus aria-hidden="true" /></button>
+            <button type="button" className="me" aria-label="Your account and settings" onClick={() => setPanel('you')}>
+              <Block name={username} room={defaultRoom(username)} className="block-sm" />
+            </button>
+          </div>
         </header>
         <nav className="chat-list" aria-label="Chats">
           {listError && (
@@ -537,13 +565,14 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           <NightRow />
           {!sorted && !listError && <div className="skeleton skeleton-list" aria-label="Loading chats"><i /><i /><i /></div>}
           {sorted?.length === 0 && (
-            <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} />
+            <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} />
           )}
           {!!sorted?.length && (
             <ul>
               {sorted.map((c) => {
                 const n = unread[c.conversation_id] ?? 0
                 const m = previews[c.conversation_id]
+                const at = m === undefined ? undefined : m?.created_at ?? c.created_at
                 return (
                   <li key={c.conversation_id}>
                     <button type="button" className={`row${n ? ' row-unread room' : ''}`} data-room={n ? roomOf(c) : undefined} aria-current={chat?.conversation_id === c.conversation_id || undefined}
@@ -555,7 +584,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
                       }}>
                       <Block name={c.partner_username} room={roomOf(c)} />
                       <span className="row-name">{c.partner_username}</span>
-                      {m && <time className="row-time" dateTime={m.created_at}>{when(m.created_at)}</time>}
+                      {at && <time className="row-time" dateTime={at}>{when(at)}</time>}
                       <span className="row-text">{previewText(c)}</span>
                       {n > 0 && <span className="count" aria-label={`${n} unread`}>{n > 99 ? '99+' : n}</span>}
                     </button>
@@ -565,18 +594,19 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
             </ul>
           )}
         </nav>
-        <div className="side-foot">
-          <button type="button" className="btn btn-primary" onClick={() => setPanel('new')}><Plus aria-hidden="true" />Add a friend</button>
-        </div>
       </aside>
 
       <main className="main">
         {chat ? (
           <ChatView key={chat.conversation_id} partner={chat.partner_username} room={roomOf(chat)}
-            msgs={msgs.filter((m) => isLive(m, now))} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
+            msgs={msgs.filter((m) => isLive(m, now))} newFrom={newFrom} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
             timer={vanish} now={now} getDraft={() => drafts.current[chat.conversation_id] ?? ''}
             onDraft={onDraft} onSend={send} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} onAcceptKey={() => trust(false)} />
-        ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} /> : <div className="note"><p>{sorted ? 'Pick a chat to open its room' : ''}</p></div>}
+        ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} /> : sorted && (
+          <Doors rooms={sorted.slice(0, 8).map((c) => ({
+            id: c.conversation_id, name: c.partner_username, room: roomOf(c), unread: unread[c.conversation_id] ?? 0, onOpen: () => void openChat(c),
+          }))} />
+        )}
       </main>
 
       <div className="toasts" role="status">
