@@ -3,7 +3,8 @@ import { Eye, EyeOff } from 'lucide-react'
 import { countdown, forgetCrowd, startsWhen, useCrowd, useCrowdNight, useNow } from '../lib/crowd'
 import { agreeToInvite, clearInvite, useInvite } from '../lib/invite'
 import { defaultRoom, paintStatusBar } from '../lib/rooms'
-import { supabase, usernameToEmail, USERNAME_RE } from '../lib/supabase'
+import { accountError, logIn, signUp } from '../lib/account'
+import { supabase, USERNAME_RE } from '../lib/supabase'
 
 type Step = 'user' | 'login' | 'signup'
 type FieldName = 'username' | 'password' | 'confirm' | 'adult'
@@ -69,19 +70,11 @@ export default function Auth() {
         if (error) throw error
         setStep(taken ? 'login' : 'signup')
       } else if (step === 'login') {
-        const { error } = await supabase.auth.signInWithPassword({ email: usernameToEmail(name), password })
-        if (error) fail('password', error.code === 'invalid_credentials' ? 'Wrong password. Try again.' : error.message)
+        const error = await logIn(name, password)
+        if (error) fail('password', accountError(error))
       } else {
-        const { data, error } = await supabase.auth.signUp({
-          email: usernameToEmail(name),
-          password,
-          options: { data: { username: name, is_adult: true } },
-        })
-        if (error) {
-          const m = error.message.toLowerCase()
-          return restart({ field: 'username', text: m.includes('duplicate') || m.includes('already') ? 'Someone just took that username. Try another.' : error.message })
-        }
-        if (!data.session) fail('password', 'Account created but not signed in. Turn off email confirmation in Supabase.')
+        const error = await signUp(name, password)
+        if (error) return restart({ field: 'username', text: accountError(error) })
       }
     } catch (err) {
       fail(step === 'user' ? 'username' : 'password', message(err))
@@ -116,7 +109,7 @@ export default function Auth() {
             <>
               <p className="lede">{crowd
                 ? `${crowd.night ? (wait > 0 ? `${startsWhen(crowd.night.starts_at)}.` : 'On now.') : 'No night is planned yet.'} Meet someone random from this crowd for ${minutes === 1 ? 'a minute' : `${minutes} minutes`}, under a nickname. Pick a username to join. Only people you keep will see it.`
-                : invite ? 'Pick a username and your chat opens. No phone number, no email.' : 'Private chats, each in its own colour. No phone number, no email.'}</p>
+                : invite ? 'Pick a username and a password, and your chat opens.' : 'Private chats, each in its own colour. All you need is a username and a password.'}</p>
               <div className="field">
                 <label htmlFor="username">Username</label>
                 <input {...bind('username')} value={username} maxLength={21} autoComplete="username" autoCapitalize="none" autoCorrect="off"
