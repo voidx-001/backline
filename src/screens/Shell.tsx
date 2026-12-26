@@ -16,12 +16,12 @@ import Block from '../components/Block'
 import { supabase } from '../lib/supabase'
 import { blockUser, connectUser, contactError, isLimit, type Conversation } from '../lib/contacts'
 import {
-  conversationTimer, decryptRow, decryptRows, isCopy, latestMessage, loadRows, sendEncrypted, setTimer,
+  conversationTimer, decryptRow, decryptRows, isCopy, latestMessage, latestMessages, loadRows, sendEncrypted, setTimer,
   type Msg, type Row,
 } from '../lib/messages'
-import { loadInbox } from '../lib/inbox'
+import { loadInbox, type InboxChat } from '../lib/inbox'
 import { defaultRoom, isRoom, paintStatusBar, setRoom, type Room } from '../lib/rooms'
-import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
+import { chatRing, keyState, recentRing, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
 import { loadTurns, type Turn } from '../lib/questions'
 import { loadReactions, sendReaction, type Reactions } from '../lib/reactions'
 import { clearInvite, useInvite } from '../lib/invite'
@@ -155,6 +155,12 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const channel = useRef<RealtimeChannel | null>(null)
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const lastTypingSent = useRef(0)
+  const live = useRef(false) // the live listener is connected, so polling can slow right down
+  const lastRefresh = useRef(0)
+  // The last few chats you had open, kept in memory (never saved) so going back to one is instant.
+  const recent = useRef(new Map<string, { msgs: ChatMsg[]; reactions: Reactions | null; timer: number | null; ring: Ring }>())
+  const shown = useRef<{ msgs: ChatMsg[]; reactions: Reactions | null }>({ msgs: [], reactions: null })
+  useEffect(() => { shown.current = { msgs, reactions } }, [msgs, reactions])
 
   const say = useCallback((text: string, extra: Partial<Toast> = {}) => {
     setToast({ id: ++seq.current, text, ...extra })
@@ -187,6 +193,15 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       previewed.current.set(c.conversation_id, m?.id ?? null)
       setPreviews((p) => ({ ...p, [c.conversation_id]: m }))
     } catch { /* the list still works without a preview, and the next poll tries again */ }
+  }, [me])
+
+  /** Many previews in one request: the inbox already says which message is newest in each chat. */
+  const loadPreviews = useCallback(async (list: (InboxChat & { last_id: string })[]) => {
+    try {
+      const got = await latestMessages(list, me)
+      for (const c of list) previewed.current.set(c.conversation_id, c.last_id)
+      setPreviews((p) => ({ ...p, ...Object.fromEntries(got.map((g) => [g.conv, g.msg])) }))
+    } catch { /* the list still works without previews, and the next poll tries again */ }
   }, [me])
 
   /** Call after putting messages in the open chat. They only count as read while the page is actually visible. */
@@ -245,6 +260,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   }, [me, refreshRing, syncTimer, syncReactions, markSeen, onStaleKey])
 
   const refresh = useCallback(async () => {
+    lastRefresh.current = Date.now()
     try {
       const { chats: list, rooms: picked } = await loadInbox(me)
       const open = chatRef.current?.conversation_id
@@ -265,17 +281,22 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       known.current = new Set(list.map((c) => c.conversation_id))
       const added = prev && list.find((c) => !prev.has(c.conversation_id))
       if (added && added.conversation_id !== open) say(`@${added.partner_username} added you`, { open: added })
+      const batch: (InboxChat & { last_id: string })[] = []
       list.forEach((c, i) => {
         const id = c.conversation_id
         const changed = c.last_id === undefined ? counts[i] !== (before[id] ?? 0) : c.last_id && c.last_id !== previewed.current.get(id)
-        if (!previewed.current.has(id) || changed) void loadPreview(c)
+        if (previewed.current.has(id) && !changed) return
+        if (typeof c.last_id === 'string') batch.push({ ...c, last_id: c.last_id })
+        else if (c.last_id === null) { previewed.current.set(id, null); setPreviews((p) => ({ ...p, [id]: null })) }
+        else void loadPreview(c)
       })
+      if (batch.length) void loadPreviews(batch)
       return list
     } catch (e) {
       setListError(contactError(e))
       return null
     }
-  }, [me, say, loadPreview, catchUp, syncReactions])
+  }, [me, say, loadPreview, loadPreviews, catchUp, syncReactions])
 
   useEffect(() => {
     if (started.current) return // StrictMode runs effects twice in dev
@@ -291,13 +312,20 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   }, [me, refresh, loadRecovery])
 
   useEffect(() => {
-    const poll = setInterval(refresh, 15000)
-    const tick = setInterval(() => setNow(Date.now()), 1000)
+    // While the live listener is connected it brings new messages, so only check in once a minute as a safety net.
+    const poll = setInterval(() => { if (!live.current || Date.now() - lastRefresh.current > 60_000) void refresh() }, 15000)
     return () => {
-      clearInterval(poll); clearInterval(tick)
+      clearInterval(poll)
       if (channel.current) supabase.removeChannel(channel.current)
     }
   }, [refresh])
+
+  // The clock only needs to run every second while a disappearing message is counting down on screen.
+  const counting = msgs.some((m) => m.expires_at)
+  useEffect(() => {
+    const tick = setInterval(() => setNow(Date.now()), counting ? 1000 : 30_000)
+    return () => clearInterval(tick)
+  }, [counting])
 
   // Back from sleep, another tab or no signal: get up to date now instead of at the next poll.
   const wake = useCallback(() => {
@@ -367,13 +395,19 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         void loadPreview(c)
         if (open) say(`New message from @${c.partner_username}`, { open: c })
       })
-      .subscribe((status) => { if (status === 'SUBSCRIBED') void catchUp() }) // also after every reconnect
-    return () => { supabase.removeChannel(ch) }
+      .subscribe((status) => { live.current = status === 'SUBSCRIBED'; if (live.current) void catchUp() }) // also after every reconnect
+    return () => { live.current = false; supabase.removeChannel(ch) }
   }, [me, addMsg, say, refresh, loadPreview, refreshRing, catchUp, markSeen, onStaleKey])
 
   // ---------- chat ----------
 
   const leave = useCallback(() => {
+    const was = chatRef.current
+    if (was && ready.current && ring.current) {
+      recent.current.delete(was.conversation_id)
+      recent.current.set(was.conversation_id, { ...shown.current, timer: timer.current, ring: ring.current })
+      if (recent.current.size > 6) recent.current.delete(recent.current.keys().next().value!)
+    }
     if (channel.current) supabase.removeChannel(channel.current)
     channel.current = null
     opening.current++
@@ -412,32 +446,8 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     setLoadState('loading')
     setToast((t) => (t?.sticky ? t : null))
     if (!history.state?.chat) history.pushState({ chat: true }, '')
-    try {
-      const keys = await chatRing(me, c.partner_username)
-      const { theirs } = keys
-      const [secs, rows, reacts] = await Promise.all([
-        conversationTimer(c.conversation_id), loadRows(c.conversation_id), loadReactions(c.conversation_id, me, keys).catch(() => ({})),
-      ])
-      const decoded = await decryptRows(rows, c.conversation_id, me, c.partner_username, keys)
-      // Anything that arrived live while the history was loading.
-      while (queued.current.length && !stale()) {
-        const m = await decryptRow(queued.current.shift()!, c.conversation_id, me, c.partner_username, keys)
-        if (!decoded.some((x) => x.id === m.id) && !isCopy(m, decoded)) decoded.push(m)
-      }
-      if (stale()) return
-      ring.current = keys
-      ready.current = true
-      setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
-      showTimer(secs)
-      setReactions(reacts)
-      setMsgs(decoded)
-      const first = unseen ? decoded.filter((m) => !m.mine).slice(-unseen)[0]?.id : undefined
-      setNewFrom(first && first !== decoded[0].id ? first : null) // a chat that's all new needs no line
-      setPreviews((p) => ({ ...p, [c.conversation_id]: decoded.at(-1) ?? null }))
-      setLoadState('ready')
-      markSeen(decoded)
-
-      // "is typing" goes over a live broadcast. Nothing is stored.
+    // "is typing" goes over a live broadcast. Nothing is stored.
+    const listen = () => {
       channel.current = supabase.channel(`typing:${c.conversation_id}`)
         .on('broadcast', { event: 'typing' }, () => {
           setTyping(true)
@@ -452,6 +462,59 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         .on('broadcast', { event: 'react' }, () => { void syncReactions() })
         .on('broadcast', { event: 'timer' }, () => { void syncTimer(c).catch(() => {}) })
         .subscribe()
+    }
+
+    // Opened a moment ago and nothing new since: show it straight away, then catch up in the background.
+    const kept = unseen ? undefined : recent.current.get(c.conversation_id)
+    if (kept) {
+      ring.current = kept.ring
+      ready.current = true
+      setPeer({ key: kept.ring.theirs, state: kept.ring.theirs ? checkPeer(me, c.partner_username, kept.ring.theirs) : null })
+      showTimer(kept.timer)
+      setReactions(kept.reactions)
+      setMsgs(kept.msgs)
+      setNewFrom(null)
+      setLoadState('ready')
+      markSeen(kept.msgs)
+      listen()
+      void catchUp() // fresh keys (and the changed-key check), messages and timer
+      return
+    }
+
+    try {
+      // Keys, timer and messages all at once instead of one after the other.
+      const ringNow = recentRing(me, c.partner_username)
+      const [cached, secs, rows, reacts] = await Promise.all([
+        ringNow, conversationTimer(c.conversation_id), loadRows(c.conversation_id),
+        ringNow.then((k) => loadReactions(c.conversation_id, me, k)).catch(() => ({})),
+      ])
+      let keys = cached
+      let decoded = await decryptRows(rows, c.conversation_id, me, c.partner_username, keys)
+      // Keys from a minute ago can miss a brand-new key of theirs: fetch fresh ones and try again.
+      if (decoded.some((m) => !m.ok)) {
+        keys = await chatRing(me, c.partner_username)
+        decoded = await decryptRows(rows, c.conversation_id, me, c.partner_username, keys)
+      }
+      // Anything that arrived live while the history was loading.
+      while (queued.current.length && !stale()) {
+        const m = await decryptRow(queued.current.shift()!, c.conversation_id, me, c.partner_username, keys)
+        if (!decoded.some((x) => x.id === m.id) && !isCopy(m, decoded)) decoded.push(m)
+      }
+      if (stale()) return
+      const { theirs } = keys
+      ring.current = keys
+      ready.current = true
+      setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
+      showTimer(secs)
+      setReactions(reacts)
+      setMsgs(decoded)
+      const first = unseen ? decoded.filter((m) => !m.mine).slice(-unseen)[0]?.id : undefined
+      setNewFrom(first && first !== decoded[0].id ? first : null) // a chat that's all new needs no line
+      setPreviews((p) => ({ ...p, [c.conversation_id]: decoded.at(-1) ?? null }))
+      setLoadState('ready')
+      markSeen(decoded)
+      listen()
+      if (keys === cached) void refreshRing(c).catch(() => {}) // the changed-key check always uses fresh keys
     } catch {
       if (!stale()) setLoadState('error')
     }

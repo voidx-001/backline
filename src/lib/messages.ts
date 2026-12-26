@@ -1,6 +1,6 @@
 import { supabase } from './supabase'
 import { contactError } from './contacts'
-import { chatRing, type Ring } from './identity'
+import { chatRing, recentRing, type Ring } from './identity'
 import { knownKeys, lastRead } from './local'
 import { canonicalKey, decryptText, encryptText } from './crypto'
 
@@ -25,8 +25,11 @@ export async function setTimer(conv: string, secs: number | null) {
   if (error) throw error
 }
 
+let purged = 0
+
 export async function loadRows(conv: string) {
-  await supabase.rpc('purge_expired')
+  // Housekeeping only: the read policy already hides expired messages, so don't wait for it, and once a minute is plenty.
+  if (Date.now() - purged > 60_000) { purged = Date.now(); void supabase.rpc('purge_expired').then(() => {}, () => {}) }
   const { data, error } = await supabase.from('messages')
     .select('id, sender, ciphertext, iv, created_at, expires_at')
     .eq('conversation_id', conv).order('created_at', { ascending: false }).limit(200)
@@ -42,7 +45,25 @@ export async function latestMessage(conv: string, partner: string, me: string): 
   if (error) throw error
   const row = (data as Row[] | null)?.[0]
   if (!row) return null
-  return decryptRow(row, conv, me, partner, await chatRing(me, partner))
+  return openPreview(row, conv, me, partner)
+}
+
+/** The newest message of many chats in one request, by the ids the inbox gave. */
+export async function latestMessages(chats: { conversation_id: string; partner_username: string; last_id: string }[], me: string) {
+  const { data, error } = await supabase.from('messages')
+    .select('id, sender, ciphertext, iv, created_at, expires_at').in('id', chats.map((c) => c.last_id))
+  if (error) throw error
+  const byId = new Map((data as Row[]).map((r) => [r.id, r]))
+  return Promise.all(chats.map(async (c) => {
+    const row = byId.get(c.last_id)
+    return { conv: c.conversation_id, msg: row ? await openPreview(row, c.conversation_id, me, c.partner_username) : null }
+  }))
+}
+
+/** Try the keys we fetched lately first; only ask the server again if they can't open it. */
+async function openPreview(row: Row, conv: string, me: string, partner: string) {
+  const m = await decryptRow(row, conv, me, partner, await recentRing(me, partner))
+  return m.ok ? m : decryptRow(row, conv, me, partner, await chatRing(me, partner))
 }
 
 export async function decryptRow(row: Row, conv: string, me: string, partner: string, ring: Ring): Promise<Msg> {
