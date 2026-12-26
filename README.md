@@ -3,14 +3,14 @@
 End-to-end encrypted messenger where every chat is a room with its own colour. Username and password only: no phone, no email.
 
 - Connect with anyone by exact username. Block from the chat details.
-- Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only.
+- Messages are encrypted on your device (ECDH P-256 + AES-GCM). The server stores ciphertext only, and can't pass a new message off as someone else's or move it to another chat (messages sent before 27 December 2026 may not be covered).
 - Your private key leaves the device only inside a backup locked with your recovery code. The server never sees the code. No email means no other way back: lose the device and the code, and the old chats are gone.
 - Safety numbers prove nobody is faking a key. Disappearing messages. Unread counts. Installable as a phone app.
 
 ## Setup
 
 1. Create a Supabase project. Turn **off** Authentication > Providers > Email > Confirm email.
-2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` to `012`. (`006` is for notifications, below. If you use it, run it before `009`.) `009` and `010` add crowd nights: short random chats between people who open the same link. The top of `009` shows how to plan a night, and the top of `010` how to read reports and ban someone. If you ever run an older file again, run `011` and `012` again after it.
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` to `013`. (`006` is for notifications, below. If you use it, run it before `009`.) `009` and `010` add crowd nights: short random chats between people who open the same link. The top of `009` shows how to plan a night, and the top of `010` how to read reports and ban someone. If you ever run an older file again, run `011` and `012` again after it.
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
 4. `npm install` then `npm run dev`.
 

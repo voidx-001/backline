@@ -39,7 +39,13 @@ export function knownKeys(me: string, peer: string) {
 // ---- read marks ----
 
 const readKey = (me: string, conv: string) => `backline:read:${me}:${conv}`
-export const lastRead = (me: string, conv: string) => get<string>(readKey(me, conv)) ?? '1970-01-01T00:00:00Z'
+export const NOTHING_READ = '1970-01-01T00:00:00Z'
+export const lastRead = (me: string, conv: string) => get<string>(readKey(me, conv)) ?? NOTHING_READ
+/** Every read mark on this device, by chat. A chat with no mark has never been opened here. */
+export function readMarks(me: string) {
+  const start = readKey(me, '')
+  return Object.fromEntries(Object.keys(localStorage).filter((k) => k.startsWith(start)).map((k) => [k.slice(start.length), get<string>(k)]))
+}
 /** Everything up to this message has been on screen. Uses the message's own server time, and never goes back. */
 export function markRead(me: string, conv: string, createdAt: string) {
   if (new Date(createdAt) >= new Date(lastRead(me, conv))) set(readKey(me, conv), createdAt)

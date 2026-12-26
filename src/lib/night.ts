@@ -1,6 +1,7 @@
 import { supabase } from './supabase'
 import { decryptText, encryptText, loadNightKeys, saveNightKeys, sharedKey, throwawayKey } from './crypto'
 import { chatRing } from './identity'
+import { context } from './messages'
 import type { Room } from './rooms'
 
 // Crowd nights: short chats with a random person from the same crowd (supabase/009_nights.sql).
@@ -49,22 +50,25 @@ async function chatKey(uid: string, view: Paired) {
   return sharedKey(mine.privateKey, view.key)
 }
 
+// Who wrote it is their throwaway key: nobody has a name yet.
+const nightContext = (view: Paired, mine: boolean) => `night:${view.pair}:${mine ? view.my_key : view.key}`
+
 export async function sendNight(uid: string, view: Paired, text: string) {
-  const { ciphertext, iv } = await encryptText(await chatKey(uid, view), text)
+  const { ciphertext, iv } = await encryptText(await chatKey(uid, view), text, nightContext(view, true))
   return rpc<number>('night_send', { p: view.pair, ct: ciphertext, iv_b64: iv })
 }
 
 export async function readNight(uid: string, view: Paired, after = 0): Promise<NightMsg[]> {
   const [key, rows] = await Promise.all([chatKey(uid, view), rpc<Row[]>('night_read', { p: view.pair, after_id: after })])
   return Promise.all(rows.map(async ({ id, mine, created_at, ciphertext, iv }) => {
-    try { return { id, mine, created_at, text: await decryptText(key, ciphertext, iv), ok: true } } catch {
+    try { return { id, mine, created_at, text: (await decryptText(key, ciphertext, iv, nightContext(view, mine))).text, ok: true } } catch {
       return { id, mine, created_at, text: 'Can’t open this message', ok: false }
     }
   }))
 }
 
 /** After Keep: lock your own messages again with your normal key and move them into the new chat. Safe to repeat. */
-export async function carryOver(uid: string, view: Paired, username: string) {
+export async function carryOver(uid: string, view: Paired, username: string, conv: string) {
   const mine = (await readNight(uid, view)).filter((m) => m.mine && m.ok)
   if (!mine.length) return
   const { current } = await chatRing(uid, username)
@@ -72,7 +76,7 @@ export async function carryOver(uid: string, view: Paired, username: string) {
   await rpc<void>('night_carry', {
     p: view.pair,
     items: await Promise.all(mine.map(async (m) => {
-      const { ciphertext, iv } = await encryptText(current, m.text)
+      const { ciphertext, iv } = await encryptText(current, m.text, context(conv, uid), new Date(m.created_at).getTime())
       return { id: m.id, ct: ciphertext, iv }
     })),
   })

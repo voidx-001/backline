@@ -13,7 +13,7 @@ const TICK = 3000
 const DOORS = 15 * 60_000 // the line opens this long before the start
 const SLOW = 30_000
 
-type Kept = { pair: string; username: string; room: Room; /** your messages are in the new chat */ moved: boolean }
+type Kept = { pair: string; conversation_id: string; username: string; room: Room; /** your messages are in the new chat */ moved: boolean }
 type Last = { pair: string; nick: string; items: Evidence }
 type Mode = 'loading' | 'door' | 'age' | 'in' | 'kept' | 'over' | 'done'
 
@@ -89,7 +89,7 @@ function Tonight({ uid, slug, name, room, night, next: firstNext, offset: firstO
     const chat = read<Paired>(pairKey)
     for (let i = 0; ; i++) {
       try {
-        if (chat?.pair === k.pair) await carryOver(uid, chat, k.username)
+        if (chat?.pair === k.pair) await carryOver(uid, chat, k.username, k.conversation_id)
         saveKept({ ...k, moved: true })
         return
       } catch (e) {
@@ -107,7 +107,7 @@ function Tonight({ uid, slug, name, room, night, next: firstNext, offset: firstO
       paired.current = null
       const known = keptRef.current.find((k) => k.pair === v.pair)
       if (known?.moved) { setView(null); setMode('door'); return } // already seen, this is a reload
-      const k = known ?? { pair: v.pair, username: v.username, room: defaultRoom(v.pair), moved: false }
+      const k = { ...(known ?? { pair: v.pair, username: v.username, room: defaultRoom(v.pair), moved: false }), conversation_id: v.conversation_id }
       setCurrent(k)
       saveKept(k)
       setView(v)
