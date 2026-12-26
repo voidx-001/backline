@@ -1,5 +1,7 @@
-import { RotateCcw, Timer } from 'lucide-react'
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { Copy, Reply, RotateCcw, SmilePlus, Timer } from 'lucide-react'
 import type { Msg } from '../lib/messages'
+import { REACTIONS, type Reactions } from '../lib/reactions'
 
 export type ChatMsg = Msg & { status?: 'sending' | 'failed' }
 
@@ -29,16 +31,106 @@ function timeLeft(iso: string, now: number) {
 const isBigEmoji = (t: string) => t.length <= 40 && EMOJI.test(t) &&
   [...new Intl.Segmenter().segment(t.replace(/\s/g, ''))].length <= 3
 
-export default function Thread({ msgs, partner, now, newFrom, onRetry }: {
+type Actions = {
+  /** null when they aren't switched on */
+  reactions: Reactions | null
+  /** undefined takes your reaction away */
+  onReact: (m: ChatMsg, pick: number | undefined) => void
+  onReply: (m: ChatMsg) => void
+}
+
+const DOUBLE_TAP = 260
+
+/** Go to the message a reply answers, and point it out. */
+function showMessage(id: string) {
+  const el = document.getElementById(`m-${id}`)
+  el?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  el?.querySelector('.bubble, .emoji')?.animate([{ opacity: 1 }, { opacity: 0.35 }, { opacity: 1 }], { duration: 700, delay: 250 })
+}
+
+/** What you can do with one message. Opens under it. */
+function Menu({ m, mine, actions, onClose }: { m: ChatMsg; mine: number | undefined; actions: Actions; onClose: () => void }) {
+  const el = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    el.current?.scrollIntoView({ block: 'nearest' })
+    el.current?.querySelector('button')?.focus({ preventScroll: true })
+  }, [])
+  return (
+    <div ref={el} className="menu" role="group" aria-label="React or reply">
+      {actions.reactions && (
+        <div className="picks">
+          {REACTIONS.map(([emoji, name], i) => (
+            <button key={name} type="button" aria-label={name} aria-pressed={mine === i} onClick={() => { actions.onReact(m, mine === i ? undefined : i); onClose() }}>{emoji}</button>
+          ))}
+        </div>
+      )}
+      <div className="btn-row">
+        <button type="button" className="btn btn-small" onClick={() => { onClose(); actions.onReply(m) }}><Reply aria-hidden="true" />Reply</button>
+        <button type="button" className="btn btn-small" onClick={() => { void navigator.clipboard.writeText(m.text).catch(() => {}); onClose() }}><Copy aria-hidden="true" />Copy</button>
+      </div>
+    </div>
+  )
+}
+
+export default function Thread({ msgs, partner, now, newFrom, actions, onRetry }: {
   msgs: ChatMsg[]
   partner: string
   now: number
   /** the first message they haven't seen: a line goes above it */
   newFrom?: string | null
+  /** left out where messages can't be answered, like night chats */
+  actions?: Actions
   onRetry: (m: ChatMsg) => void
 }) {
+  const [open, setOpen] = useState<string | null>(null)
+  const list = useRef<HTMLOListElement>(null)
+  const tap = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null)
+
+  // Tapping anywhere else, or Escape, closes the menu.
+  useEffect(() => {
+    if (!open) return
+    const away = (e: PointerEvent) => { if (!(e.target as Element).closest?.(`[id="m-${open}"]`)) setOpen(null) }
+    const esc = (e: globalThis.KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(null)
+      document.getElementById(`m-${open}`)?.querySelector<HTMLElement>('.act')?.focus()
+    }
+    document.addEventListener('pointerdown', away)
+    document.addEventListener('keydown', esc)
+    return () => { document.removeEventListener('pointerdown', away); document.removeEventListener('keydown', esc) }
+  }, [open])
+  useEffect(() => () => clearTimeout(tap.current?.timer), [])
+
+  /** One tap opens the menu, two give a heart. */
+  function onTap(m: ChatMsg) {
+    if (!actions) return
+    const again = tap.current?.id === m.id
+    clearTimeout(tap.current?.timer)
+    tap.current = null
+    if (again && actions.reactions) {
+      window.getSelection()?.removeAllRanges() // a double click also selects the word
+      setOpen(null)
+      actions.onReact(m, actions.reactions[m.id]?.mine === 0 ? undefined : 0)
+      return
+    }
+    if (!window.getSelection()?.isCollapsed) return // they're selecting text
+    tap.current = { id: m.id, timer: setTimeout(() => { tap.current = null; setOpen((o) => (o === m.id ? null : m.id)) }, DOUBLE_TAP) }
+  }
+
+  // One stop for the Tab key; the arrows move between messages.
+  function onKey(e: KeyboardEvent) {
+    const step = e.key === 'ArrowUp' ? -1 : e.key === 'ArrowDown' ? 1 : 0
+    if (!step || !(e.target as Element).matches('.act')) return
+    const all = [...list.current!.querySelectorAll<HTMLElement>('.act')]
+    e.preventDefault()
+    all[all.indexOf(e.target as HTMLElement) + step]?.focus()
+  }
+
+  const canAct = (m: ChatMsg) => !!actions && m.ok && !m.status
+  const lastAct = msgs.findLast(canAct)?.id
+
   return (
-    <ol className="thread">
+    <ol ref={list} className="thread" onKeyDown={onKey}>
       {msgs.map((m, i) => {
         const prev = msgs[i - 1]
         const next = msgs[i + 1]
@@ -48,14 +140,40 @@ export default function Thread({ msgs, partner, now, newFrom, onRetry }: {
           new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < GROUP_MS
         const first = !joins(prev, m)
         const end = !joins(m, next)
-        const big = m.ok && isBigEmoji(m.text)
+        const big = m.ok && !m.reply && isBigEmoji(m.text)
+        const acts = canAct(m)
+        const r = actions?.reactions?.[m.id]
+        const picked = [...new Set([r?.mine, r?.theirs])].filter((p) => p !== undefined)
+        const answered = m.reply ? msgs.find((x) => x.id === m.reply) : undefined
         return (
-          <li key={m.id} className={`msg ${m.mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${end ? ' end' : ''}${m.status ? ` ${m.status}` : ''}`}>
+          <li key={m.id} id={`m-${m.id}`} className={`msg ${m.mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${end ? ' end' : ''}${m.status ? ` ${m.status}` : ''}`}>
             {newDay && <p className="day">{dayLabel(m.created_at)}</p>}
             {m.id === newFrom && <p className="new-line">New messages</p>}
-            <p className={big ? 'emoji' : m.ok ? 'bubble' : 'bubble unreadable'}>
-              <span className="visually-hidden">{m.mine ? 'You' : partner}: </span>{m.text}
-            </p>
+            <div className="line">
+              <div className={big ? 'emoji' : m.ok ? 'bubble' : 'bubble unreadable'} onClick={acts ? () => onTap(m) : undefined}>
+                <span className="visually-hidden">{m.mine ? 'You' : partner}: </span>
+                {m.reply && (answered
+                  ? (
+                    <button type="button" className="quote" onClick={(e) => { e.stopPropagation(); showMessage(answered.id) }}>
+                      <span className="visually-hidden">In reply to </span><strong>{answered.mine ? 'You' : partner}</strong><span>{answered.text}</span>
+                    </button>
+                  )
+                  : <span className="quote quote-gone">Replied to a message that isn’t here any more</span>)}
+                {m.text}
+              </div>
+              {acts && (
+                <button type="button" className="act" aria-label="React or reply" aria-expanded={open === m.id} tabIndex={m.id === lastAct ? 0 : -1}
+                  onClick={() => setOpen((o) => (o === m.id ? null : m.id))}>{actions!.reactions ? <SmilePlus aria-hidden="true" /> : <Reply aria-hidden="true" />}</button>
+              )}
+            </div>
+            {picked.length > 0 && acts && (
+              <button type="button" className="reacts" tabIndex={-1} onClick={() => setOpen((o) => (o === m.id ? null : m.id))}
+                aria-label={[r?.mine !== undefined && `You: ${REACTIONS[r.mine][1]}`, r?.theirs !== undefined && `${partner}: ${REACTIONS[r.theirs][1]}`].filter(Boolean).join(', ')}>
+                {picked.map((p) => <span key={p}>{REACTIONS[p][0]}</span>)}
+                {r?.mine !== undefined && r.mine === r.theirs && <b>2</b>}
+              </button>
+            )}
+            {open === m.id && acts && <Menu m={m} mine={r?.mine} actions={actions!} onClose={() => setOpen(null)} />}
             {m.status === 'failed'
               ? <button type="button" className="retry" onClick={() => onRetry(m)}><RotateCcw aria-hidden="true" />Not sent. Try again</button>
               : (end || m.expires_at || m.odd || m.written) && (

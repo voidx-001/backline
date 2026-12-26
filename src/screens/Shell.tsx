@@ -20,6 +20,7 @@ import {
 import { loadInbox } from '../lib/inbox'
 import { defaultRoom, isRoom, paintStatusBar, setRoom, type Room } from '../lib/rooms'
 import { chatRing, keyState, recoveryState, type RecoveryState, type Ring } from '../lib/identity'
+import { loadReactions, sendReaction, type Reactions } from '../lib/reactions'
 import { clearInvite, useInvite } from '../lib/invite'
 import { openCrowd, startsWhen, useCrowd, useCrowdNight } from '../lib/crowd'
 import { evidence, reportChat } from '../lib/report'
@@ -110,6 +111,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [rooms, setRooms] = useState<Record<string, Room>>({})
   const [chat, setChat] = useState<Conversation | null>(null)
   const [msgs, setMsgs] = useState<ChatMsg[]>([])
+  const [reactions, setReactions] = useState<Reactions | null>(null)
   const [newFrom, setNewFrom] = useState<string | null>(null)
   const [loadState, setLoadState] = useState<LoadState>('loading')
   const [peer, setPeer] = useState<Peer>(NO_PEER)
@@ -133,6 +135,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const ready = useRef(false)
   const queued = useRef<Row[]>([])
   const newestShown = useRef<string | null>(null) // server time of the friend's newest message in the open chat
+  const reacting = useRef(0) // goes up with every reaction of mine, so an older answer can't undo it
   const catching = useRef(false)
   const behind = useRef(false) // the last catch-up didn't finish, so the next poll must do it
   const timer = useRef<number | null>(null) // the disappearing timer this screen is showing
@@ -196,6 +199,17 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     return secs
   }, [say, showTimer])
 
+  /** Fetch the open chat's reactions again. */
+  const syncReactions = useCallback(async () => {
+    const c = chatRef.current
+    if (!c || !ready.current || !ring.current) return
+    const token = opening.current
+    const mine = reacting.current
+    const next = await loadReactions(c.conversation_id, me, ring.current).catch(() => undefined)
+    if (next === undefined || token !== opening.current || mine !== reacting.current) return
+    setReactions((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next))
+  }, [me])
+
   /** Live updates stop while a phone sleeps and aren't sent again, so fetch whatever the open chat missed. */
   const catchUp = useCallback(async () => {
     const c = chatRef.current
@@ -214,8 +228,9 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setMsgs((l) => mergeHistory(l, history))
       if (last) setPreviews((p) => { const p0 = p[c.conversation_id]; return p0 && time(p0) > time(last) ? p : { ...p, [c.conversation_id]: last } })
       markSeen(history)
+      void syncReactions()
     } catch { behind.current = true } finally { catching.current = false }
-  }, [me, refreshRing, syncTimer, markSeen, onStaleKey])
+  }, [me, refreshRing, syncTimer, syncReactions, markSeen, onStaleKey])
 
   const refresh = useCallback(async () => {
     try {
@@ -225,6 +240,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       const at = list.findIndex((c) => c.conversation_id === open)
       if (counts[at] > 0 || behind.current) void catchUp() // the open chat is missing something
       if (counts[at] && onScreen()) counts[at] = 0
+      if (onScreen()) void syncReactions()
       const before = unreadRef.current
       convsRef.current = list
       unreadRef.current = Object.fromEntries(list.map((c, i) => [c.conversation_id, counts[i]]))
@@ -246,7 +262,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setListError(contactError(e))
       return null
     }
-  }, [me, say, loadPreview, catchUp])
+  }, [me, say, loadPreview, catchUp, syncReactions])
 
   useEffect(() => {
     if (started.current) return // StrictMode runs effects twice in dev
@@ -377,6 +393,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     queued.current = []
     setChat(c)
     setMsgs([])
+    setReactions(null)
     setPeer(NO_PEER)
     showTimer(null)
     setLoadState('loading')
@@ -385,7 +402,9 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     try {
       const keys = await chatRing(me, c.partner_username)
       const { theirs } = keys
-      const [secs, rows] = await Promise.all([conversationTimer(c.conversation_id), loadRows(c.conversation_id)])
+      const [secs, rows, reacts] = await Promise.all([
+        conversationTimer(c.conversation_id), loadRows(c.conversation_id), loadReactions(c.conversation_id, me, keys).catch(() => ({})),
+      ])
       const decoded = await decryptRows(rows, c.conversation_id, me, c.partner_username, keys)
       // Anything that arrived live while the history was loading.
       while (queued.current.length && !stale()) {
@@ -397,6 +416,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       ready.current = true
       setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
       showTimer(secs)
+      setReactions(reacts)
       setMsgs(decoded)
       const first = unseen ? decoded.filter((m) => !m.mine).slice(-unseen)[0]?.id : undefined
       setNewFrom(first && first !== decoded[0].id ? first : null) // a chat that's all new needs no line
@@ -415,6 +435,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           if (isRoom(payload?.room)) setRooms((r) => ({ ...r, [c.conversation_id]: payload.room }))
         })
         // Only a nudge: the timer itself always comes from the server.
+        .on('broadcast', { event: 'react' }, () => { void syncReactions() })
         .on('broadcast', { event: 'timer' }, () => { void syncTimer(c).catch(() => {}) })
         .subscribe()
     } catch {
@@ -431,7 +452,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       if (now.theirs !== had.theirs || !now.current) throw new Error(`${c.partner_username}’s key changed. Open the chat to check.`)
       // The same goes for a message they expect to disappear sooner than it now would.
       if (hadTimer !== null && (secs === null || secs > hadTimer)) throw new Error(`The disappearing timer in your chat with ${c.partner_username} changed.`)
-      const id = await sendEncrypted(conv, me, now.current, m.text)
+      const id = await sendEncrypted(conv, me, now.current, m.text, m.reply)
       const sent = {
         id, created_at: new Date().toISOString(),
         expires_at: secs ? new Date(Date.now() + secs * 1000).toISOString() : null,
@@ -446,16 +467,33 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     }
   }
 
-  function send(text: string) {
+  function send(text: string, reply?: string) {
     const c = chatRef.current
     if (!c || !ring.current?.current) return
     const m: ChatMsg = {
-      id: `local-${++seq.current}`, mine: true, text, ok: true, status: 'sending',
+      id: `local-${++seq.current}`, mine: true, text, reply, ok: true, status: 'sending',
       created_at: new Date().toISOString(), expires_at: null,
     }
     setMsgs((l) => [...l, m])
     setNewFrom(null) // answering means they've caught up
     void deliver(c, ring.current, m, vanish)
+  }
+
+  async function react(m: ChatMsg, pick: number | undefined) {
+    const c = chatRef.current
+    const key = ring.current?.current
+    if (!c || !key) return
+    const show = (p: number | undefined) => setReactions((r) => ({ ...r, [m.id]: { ...r?.[m.id], mine: p } }))
+    const before = reactions?.[m.id]?.mine
+    const turn = ++reacting.current
+    show(pick)
+    try {
+      await sendReaction(c.conversation_id, me, m.id, key, pick)
+      channel.current?.send({ type: 'broadcast', event: 'react', payload: {} })
+    } catch (e) {
+      if (chatRef.current?.conversation_id === c.conversation_id && turn === reacting.current) show(before)
+      say(`Reaction not sent. ${contactError(e)}`)
+    } finally { reacting.current++ }
   }
 
   function retry(m: ChatMsg) {
@@ -599,9 +637,9 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       <main className="main">
         {chat ? (
           <ChatView key={chat.conversation_id} partner={chat.partner_username} room={roomOf(chat)}
-            msgs={msgs.filter((m) => isLive(m, now))} newFrom={newFrom} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
+            msgs={msgs.filter((m) => isLive(m, now))} newFrom={newFrom} reactions={reactions} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
             timer={vanish} now={now} getDraft={() => drafts.current[chat.conversation_id] ?? ''}
-            onDraft={onDraft} onSend={send} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} onAcceptKey={() => trust(false)} />
+            onDraft={onDraft} onSend={send} onReact={(m, pick) => void react(m, pick)} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} onAcceptKey={() => trust(false)} />
         ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} /> : sorted && (
           <Doors rooms={sorted.slice(0, 8).map((c) => ({
             id: c.conversation_id, name: c.partner_username, room: roomOf(c), unread: unread[c.conversation_id] ?? 0, onOpen: () => void openChat(c),

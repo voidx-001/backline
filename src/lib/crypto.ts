@@ -54,25 +54,26 @@ export async function sharedKey(privateKey: CryptoKey, partnerPublic: string): P
 
 // Both people hold the same key, so the key alone can't show who wrote a message or in which chat.
 // The context (chat and sender) is sealed in with it: if the server changes either, it won't open.
-// The time it was locked travels inside, where the server can't touch it.
+// The time it was locked, and the message it answers, travel inside, where the server can't touch them.
 // Messages from before this have no "2." in front and carry none of that. They still open.
 const V2 = '2.'
 const sealed = (context: string) => new TextEncoder().encode(`backline:2:${context}`)
 
-export async function encryptText(key: CryptoKey, text: string, context: string, at = Date.now()) {
+export async function encryptText(key: CryptoKey, text: string, context: string, at = Date.now(), reply?: string) {
   const iv = crypto.getRandomValues(new Uint8Array(12))
-  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: sealed(context) }, key, new TextEncoder().encode(`${at}\n${text}`))
+  const ct = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: sealed(context) }, key, new TextEncoder().encode(`${at}${reply ? `|${reply}` : ''}\n${text}`))
   return { ciphertext: V2 + b64(ct), iv: b64(iv) }
 }
 
-/** at: when the sender's device locked it, or null for a message from before that was included. */
-export async function decryptText(key: CryptoKey, ciphertext: string, iv: string, context: string): Promise<{ text: string; at: number | null }> {
+/** at: when the sender's device locked it, or null for a message from before that was included. reply: the message it answers. */
+export async function decryptText(key: CryptoKey, ciphertext: string, iv: string, context: string): Promise<{ text: string; at: number | null; reply?: string }> {
   const now = ciphertext.startsWith(V2)
   const params = { name: 'AES-GCM', iv: unb64(iv), ...(now && { additionalData: sealed(context) }) }
   const text = new TextDecoder().decode(await crypto.subtle.decrypt(params, key, unb64(now ? ciphertext.slice(V2.length) : ciphertext)))
   if (!now) return { text, at: null }
   const cut = text.indexOf('\n')
-  return { text: text.slice(cut + 1), at: Number(text.slice(0, cut)) }
+  const [at, reply] = text.slice(0, cut).split('|')
+  return { text: text.slice(cut + 1), at: Number(at), reply }
 }
 
 // ---- device key storage (IndexedDB, one entry per user) ----

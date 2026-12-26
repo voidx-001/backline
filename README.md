@@ -10,7 +10,7 @@ End-to-end encrypted messenger where every chat is a room with its own colour. J
 ## Setup
 
 1. Create a Supabase project. Under Authentication > Providers, leave **Email** on and turn **off** Confirm email inside it. Backline doesn't use email, but that's what Supabase calls logging in with a password. Each username gets an internal ID ending in `.invalid`, which can't receive anything (`src/lib/account.ts`).
-2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` to `014`. After `014`, go to Authentication > Hooks, add a **Send Email** hook, choose Postgres, and pick the function `send_nothing`. Now no login message can ever be sent. (`006` is for notifications, below. If you use it, run it before `009`.) `009` and `010` add crowd nights: short random chats between people who open the same link. The top of `009` shows how to plan a night, and the top of `010` how to read reports and ban someone. If you ever run an older file again, run `011` and `012` again after it.
+2. Run the files in `supabase/` in order in the SQL Editor: `001` to `005`, then `007` to `015`. After `014`, go to Authentication > Hooks, add a **Send Email** hook, choose Postgres, and pick the function `send_nothing`. Now no login message can ever be sent. (`006` is for notifications, below. If you use it, run it before `009`.) `009` and `010` add crowd nights: short random chats between people who open the same link. The top of `009` shows how to plan a night, and the top of `010` how to read reports and ban someone. If you ever run an older file again, run `011` and `012` again after it.
 3. Copy `.env.example` to `.env.local` and fill in your project URL and anon key.
 4. `npm install` then `npm run dev`.
 
@@ -69,6 +69,7 @@ Cost: web push is free; the function runs once per message, and the Supabase Fre
 
 - **Invite a friend** with your link or its code. The username sits after a `#`, so it never reaches the server's logs.
 - **Add a friend** with their exact username, or paste their link. The chat opens straight away.
+- **React or reply**: tap a message, or point at it on a computer. Double-tap for ❤️. The server can't see which emoji you picked or which message you're answering.
 - **Chat details** (tap the name at the top of a chat): room colour, disappearing messages, safety number, block.
 - **New phone or browser**: log in, then type your recovery code to open your chats there.
 - **You** (tap your initial): recovery code, light or dark, notifications, who can add you, blocked people, key check, log out.
