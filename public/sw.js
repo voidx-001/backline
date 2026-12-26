@@ -1,6 +1,6 @@
-// Backline service worker: opens fast and starts offline. Never touches Supabase
+// Backline service worker: opens instantly from what it saved, and starts offline. Never touches Supabase
 // (other origin), so messages and keys are never cached here.
-const CACHE = 'backline-v3'
+const CACHE = 'backline-v4'
 // Safari, and every browser on iPhone and iPad (they all run on Safari's engine).
 const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent)
 
@@ -22,14 +22,14 @@ self.addEventListener('fetch', (e) => {
   if (req.method !== 'GET' || url.origin !== self.location.origin) return
 
   if (req.mode === 'navigate') {
-    // Newest page when online, cached page when offline.
-    e.respondWith(
-      fetch(req).then((res) => {
-        const copy = res.clone()
-        caches.open(CACHE).then((c) => c.put('/', copy))
-        return res
-      }).catch(() => caches.match('/')),
-    )
+    // Open instantly: show the saved page and fetch the newest one in the background, ready for next time.
+    // A new version therefore shows on the open after the deploy. With nothing saved yet, wait for the network.
+    const fresh = fetch(req).then(async (res) => {
+      if (res.ok) await (await caches.open(CACHE)).put('/', res.clone())
+      return res
+    })
+    e.waitUntil(fresh.catch(() => {}))
+    e.respondWith(caches.match('/').then((hit) => hit || fresh))
     return
   }
 

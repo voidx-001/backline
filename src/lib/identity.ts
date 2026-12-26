@@ -158,6 +158,16 @@ export type Ring = {
   all: { peer: string; key: CryptoKey }[]
 }
 
+// The last ring fetched for each friend, so the chat list and reopening a chat don't ask the server again.
+// Only for opening messages and a first look: anything that sends, or checks for a changed key, fetches fresh.
+const rings = new Map<string, { at: number; ring: Ring }>()
+
+/** A ring fetched in the last maxAge ms, or a fresh one. */
+export async function recentRing(uid: string, partner: string, maxAge = 120_000): Promise<Ring> {
+  const hit = rings.get(`${uid}:${partner}`)
+  return hit && Date.now() - hit.at < maxAge ? hit.ring : chatRing(uid, partner)
+}
+
 export async function chatRing(uid: string, partner: string): Promise<Ring> {
   const [{ identity }, { data, error }] = await Promise.all([
     ensureIdentity(uid),
@@ -175,5 +185,7 @@ export async function chatRing(uid: string, partner: string): Promise<Ring> {
     for (const k of keys) all.push({ peer: canonicalKey(k), key: await sharedKey(mine.privateKey, k) })
   }
   all.push(...(identity.chatKeys ?? []).filter((c) => seen.has(c.peer)))
-  return { theirs, current: theirs ? all[0].key : null, all }
+  const ring = { theirs, current: theirs ? all[0].key : null, all }
+  rings.set(`${uid}:${partner}`, { at: Date.now(), ring })
+  return ring
 }
