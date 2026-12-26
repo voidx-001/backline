@@ -15,6 +15,7 @@ const MESSAGES: Record<string, string> = {
   too_many_messages: 'That’s the most messages one chat can hold.',
   slow_down: 'You’re sending very fast. Wait a minute, then try again.',
   message_limit: 'You’ve reached today’s message limit. Try again tomorrow.',
+  message_gone: 'That message is gone.',
   wrong_code: 'That code doesn’t open this account. Check each character.',
   not_authenticated: 'You’ve been logged out. Log in again.',
 }

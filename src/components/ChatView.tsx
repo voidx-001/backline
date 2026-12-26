@@ -2,19 +2,22 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer, X } from 'lucide-react'
 import type { PeerState } from '../lib/local'
 import type { Room } from '../lib/rooms'
+import type { Reactions } from '../lib/reactions'
 import Composer from './Composer'
 import Thread, { type ChatMsg } from './Thread'
 
 export type LoadState = 'loading' | 'ready' | 'error'
 
 export default function ChatView({
-  partner, room, msgs, newFrom, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onRetry, onReload, onBack, onInfo, onAcceptKey,
+  partner, room, msgs, newFrom, reactions, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onReact, onRetry, onReload, onBack, onInfo, onAcceptKey,
 }: {
   partner: string
   room: Room
   msgs: ChatMsg[]
   /** where the new messages start, if there are any */
   newFrom: string | null
+  /** null when they aren't switched on */
+  reactions: Reactions | null
   state: LoadState
   typing: boolean
   peer: PeerState | null
@@ -23,7 +26,8 @@ export default function ChatView({
   now: number
   getDraft: () => string
   onDraft: (text: string) => void
-  onSend: (text: string) => void
+  onSend: (text: string, reply?: string) => void
+  onReact: (m: ChatMsg, pick: number | undefined) => void
   onRetry: (m: ChatMsg) => void
   onReload: () => void
   onBack: () => void
@@ -37,6 +41,8 @@ export default function ChatView({
   const scroller = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const last = msgs.at(-1)
+  const [reply, setReply] = useState<string | null>(null)
+  const answered = reply ? msgs.find((m) => m.id === reply) : undefined // gone if it disappeared meanwhile
 
   // Stay at the newest message unless the reader has scrolled up. Your own message always scrolls.
   useLayoutEffect(() => {
@@ -52,7 +58,7 @@ export default function ChatView({
       return
     }
     if ((atEnd.current || last?.status === 'sending')) el.scrollTop = el.scrollHeight
-  }, [last?.id, last?.status, typing, state])
+  }, [last?.id, last?.status, typing, state, reactions, reply])
 
   function onScroll() {
     const el = scroller.current!
@@ -103,12 +109,14 @@ export default function ChatView({
           </div>
         )}
         {state === 'ready' && msgs.length > 0 && (
-          <Thread msgs={msgs} partner={partner} now={now} newFrom={newFrom} onRetry={onRetry} />
+          <Thread msgs={msgs} partner={partner} now={now} newFrom={newFrom} onRetry={onRetry} actions={{ reactions, onReact, onReply: (m) => setReply(m.id) }} />
         )}
         {typing && <p className="typing" role="status"><span className="visually-hidden">{partner} is typing</span><i /><i /><i /></p>}
       </div>
 
-      <Composer label={`Message @${partner}`} disabled={state !== 'ready' || !hasKey} initial={getDraft()} onText={onDraft} onSend={onSend}>
+      <Composer label={`Message @${partner}`} disabled={state !== 'ready' || !hasKey} initial={getDraft()} onText={onDraft}
+        replying={answered && { id: answered.id, name: answered.mine ? 'yourself' : partner, text: answered.text, onCancel: () => setReply(null) }}
+        onSend={(text) => { onSend(text, answered?.id); setReply(null) }}>
         {(fresh || place === 'far') && (
           <button type="button" className={fresh ? 'btn btn-small to-end to-new' : 'icon-btn to-end'} aria-label={fresh ? undefined : 'Jump to newest message'}
             onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}>{fresh && 'New messages'}<ArrowDown aria-hidden="true" /></button>
