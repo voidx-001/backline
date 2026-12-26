@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer } from 'lucide-react'
+import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer, X } from 'lucide-react'
 import type { PeerState } from '../lib/local'
 import type { Room } from '../lib/rooms'
 import Composer from './Composer'
@@ -8,7 +8,7 @@ import Thread, { type ChatMsg } from './Thread'
 export type LoadState = 'loading' | 'ready' | 'error'
 
 export default function ChatView({
-  partner, room, msgs, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onRetry, onReload, onBack, onInfo,
+  partner, room, msgs, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onRetry, onReload, onBack, onInfo, onAcceptKey,
 }: {
   partner: string
   room: Room
@@ -26,6 +26,8 @@ export default function ChatView({
   onReload: () => void
   onBack: () => void
   onInfo: () => void
+  /** they've read the key warning and want to carry on */
+  onAcceptKey: () => void
 }) {
   const [away, setAway] = useState(false)
   const scroller = useRef<HTMLDivElement>(null)
@@ -61,6 +63,7 @@ export default function ChatView({
         <div className="notice" role="alert">
           <p>@{partner}’s key changed. It could be a new phone, or someone pretending to be them.</p>
           <button type="button" className="btn btn-small" onClick={onInfo}>Compare numbers</button>
+          <button type="button" className="icon-btn" aria-label="Dismiss this warning" onClick={onAcceptKey}><X aria-hidden="true" /></button>
         </div>
       )}
       {state === 'ready' && !hasKey && (

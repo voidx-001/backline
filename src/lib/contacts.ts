@@ -13,6 +13,8 @@ const MESSAGES: Record<string, string> = {
   night_closed: 'This night isn’t open right now.',
   chat_over: 'This chat has ended.',
   too_many_messages: 'That’s the most messages one chat can hold.',
+  slow_down: 'You’re sending very fast. Wait a minute, then try again.',
+  message_limit: 'You’ve reached today’s message limit. Try again tomorrow.',
   wrong_code: 'That code doesn’t open this account. Check each character.',
   not_authenticated: 'You’ve been logged out. Log in again.',
 }
@@ -22,6 +24,9 @@ export function contactError(err: unknown): string {
   const key = Object.keys(MESSAGES).find((k) => msg.includes(k))
   return key ? MESSAGES[key] : msg
 }
+
+/** Trying again straight away won't help, so say why. */
+export const isLimit = (err: unknown) => /slow_down|message_limit/.test((err as { message?: string } | null)?.message ?? '')
 
 export type Conversation = { conversation_id: string; partner_username: string; created_at: string }
 export type Connected = { conversation_id: string; partner_username: string; is_new: boolean }

@@ -12,7 +12,7 @@ import ReportForm from '../components/ReportForm'
 import Settings from '../components/Settings'
 import Block from '../components/Block'
 import { supabase } from '../lib/supabase'
-import { blockUser, connectUser, contactError, myConversations, type Conversation } from '../lib/contacts'
+import { blockUser, connectUser, contactError, isLimit, myConversations, type Conversation } from '../lib/contacts'
 import {
   conversationTimer, decryptRow, latestMessage, loadRows, sendEncrypted, setTimer, unreadCount,
   type Msg, type Row,
@@ -139,8 +139,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     const next = await chatRing(me, c.partner_username)
     if (chatRef.current?.conversation_id === c.conversation_id) {
       ring.current = next
-      const state = next.theirs ? checkPeer(me, c.partner_username, next.theirs) : null
-      setPeer((p) => ({ key: next.theirs, state: state === 'unverified' && p.state === 'changed' ? 'changed' : state }))
+      setPeer({ key: next.theirs, state: next.theirs ? checkPeer(me, c.partner_username, next.theirs) : null })
     }
     return next
   }, [me])
@@ -416,7 +415,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     } catch (e) {
       mark({ status: 'failed' })
       // The open chat shows this on the message itself.
-      if (chatRef.current?.conversation_id !== conv) say(`Message not sent. ${contactError(e)}`)
+      if (chatRef.current?.conversation_id !== conv || isLimit(e)) say(`Message not sent. ${contactError(e)}`)
     }
   }
 
@@ -457,6 +456,13 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setRooms((r) => ({ ...r, [c.conversation_id]: before }))
       throw e
     }
+  }
+
+  /** They compared numbers (or took that back), or dismissed the key warning. */
+  function trust(verified: boolean) {
+    if (!chat || !peer.key) return
+    setVerified(me, chat.partner_username, peer.key, verified)
+    setPeer({ ...peer, state: verified ? 'verified' : 'unverified' })
   }
 
   async function retime(c: Conversation, secs: number | null) {
@@ -566,7 +572,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           <ChatView key={chat.conversation_id} partner={chat.partner_username} room={roomOf(chat)}
             msgs={msgs.filter((m) => isLive(m, now))} state={loadState} typing={typing} peer={peer.state} hasKey={!!peer.key}
             timer={vanish} now={now} getDraft={() => drafts.current[chat.conversation_id] ?? ''}
-            onDraft={onDraft} onSend={send} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} />
+            onDraft={onDraft} onSend={send} onRetry={retry} onReload={() => void openChat(chat)} onBack={goBack} onInfo={() => setPanel('info')} onAcceptKey={() => trust(false)} />
         ) : sorted?.length === 0 ? <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} /> : <div className="note"><p>{sorted ? 'Pick a chat to open its room' : ''}</p></div>}
       </main>
 
@@ -595,11 +601,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         <ChatInfo me={me} partner={chat.partner_username} room={roomOf(chat)} theirKey={peer.key} peer={peer.state} timer={vanish}
           onRoom={(r) => repaint(chat, r)}
           onTimer={(secs) => retime(chat, secs)}
-          onVerified={(ok) => {
-            if (!peer.key) return
-            setVerified(me, chat.partner_username, peer.key, ok)
-            setPeer({ ...peer, state: ok ? 'verified' : 'unverified' })
-          }}
+          onVerified={trust}
           onBlock={block} onReport={() => setPanel('report')} onClose={() => setPanel((p) => (p === 'info' ? null : p))} />
       )}
       {panel === 'report' && chat && (
