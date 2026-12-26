@@ -1,0 +1,3 @@
+/* Throwaway screenshot harness: a 390 x 844 phone frame. */
+.frame { width: 390px; height: 844px; overflow: hidden; --app-h: 844px; }
+html, body { background: #555; }

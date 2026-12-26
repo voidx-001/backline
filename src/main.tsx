@@ -3,6 +3,8 @@ import { createRoot } from 'react-dom/client'
 import '@fontsource-variable/bricolage-grotesque/wght.css'
 import './index.css'
 import App from './App'
+import Preview from './preview'
+import './preview.css'
 import { applyTheme, getTheme } from './lib/theme'
 import { watchViewport } from './lib/viewport'
 
@@ -11,7 +13,7 @@ watchViewport()
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    {location.hash.startsWith('#preview') ? <Preview /> : <App />}
   </StrictMode>,
 )
 
