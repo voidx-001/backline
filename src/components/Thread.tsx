@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react'
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { Copy, Reply, RotateCcw, SmilePlus, Timer } from 'lucide-react'
 import type { Msg } from '../lib/messages'
 import { REACTIONS, type Reactions } from '../lib/reactions'
@@ -85,6 +85,11 @@ export default function Thread({ msgs, partner, now, newFrom, actions, onRetry }
   const [open, setOpen] = useState<string | null>(null)
   const list = useRef<HTMLOListElement>(null)
   const tap = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | null>(null)
+  // Messages already here when the chat opened; anything of theirs after that eases in.
+  const [base] = useState(() => new Set(msgs.map((m) => m.id)))
+  // Swipe a message to the right to reply to it (touch only; up and down still scrolls).
+  const drag = useRef<{ id: string; x: number; y: number; el: HTMLElement; on: boolean } | null>(null)
+  const swiped = useRef(0)
 
   // Tapping anywhere else, or Escape, closes the menu.
   useEffect(() => {
@@ -101,9 +106,41 @@ export default function Thread({ msgs, partner, now, newFrom, actions, onRetry }
   }, [open])
   useEffect(() => () => clearTimeout(tap.current?.timer), [])
 
+  function dragStart(e: ReactPointerEvent<HTMLDivElement>, m: ChatMsg) {
+    if (e.pointerType !== 'touch' || !actions || !canAct(m)) return
+    drag.current = { id: m.id, x: e.clientX, y: e.clientY, el: e.currentTarget, on: false }
+  }
+  function dragMove(e: ReactPointerEvent<HTMLDivElement>) {
+    const d = drag.current
+    if (!d) return
+    const dx = e.clientX - d.x
+    const dy = e.clientY - d.y
+    if (!d.on) {
+      if (Math.abs(dy) > 10 && Math.abs(dy) > Math.abs(dx)) { drag.current = null; return } // scrolling
+      if (dx < 10) return
+      d.on = true
+      d.el.setPointerCapture(e.pointerId)
+      d.el.classList.add('dragging')
+    }
+    const x = Math.max(0, Math.min(dx, 84))
+    d.el.style.transform = `translateX(${x}px)`
+    d.el.classList.toggle('armed', x >= 60)
+  }
+  function dragEnd() {
+    const d = drag.current
+    drag.current = null
+    if (!d?.on) return
+    const armed = d.el.classList.contains('armed')
+    d.el.classList.remove('dragging', 'armed')
+    d.el.style.transform = ''
+    swiped.current = Date.now()
+    const m = armed && msgs.find((x) => x.id === d.id)
+    if (m) actions!.onReply(m)
+  }
+
   /** One tap opens the menu, two give a heart. */
   function onTap(m: ChatMsg) {
-    if (!actions) return
+    if (!actions || Date.now() - swiped.current < 400) return
     const again = tap.current?.id === m.id
     clearTimeout(tap.current?.timer)
     tap.current = null
@@ -146,10 +183,10 @@ export default function Thread({ msgs, partner, now, newFrom, actions, onRetry }
         const picked = [...new Set([r?.mine, r?.theirs])].filter((p) => p !== undefined)
         const answered = m.reply ? msgs.find((x) => x.id === m.reply) : undefined
         return (
-          <li key={m.id} id={`m-${m.id}`} className={`msg ${m.mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${end ? ' end' : ''}${m.status ? ` ${m.status}` : ''}`}>
+          <li key={m.id} id={`m-${m.id}`} className={`msg ${m.mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${end ? ' end' : ''}${m.status ? ` ${m.status}` : ''}${!m.mine && !base.has(m.id) ? ' arrived' : ''}`}>
             {newDay && <p className="day">{dayLabel(m.created_at)}</p>}
             {m.id === newFrom && <p className="new-line">New messages</p>}
-            <div className="line">
+            <div className="line" onPointerDown={(e) => dragStart(e, m)} onPointerMove={dragMove} onPointerUp={dragEnd} onPointerCancel={dragEnd}>
               <div className={big ? 'emoji' : m.ok ? 'bubble' : 'bubble unreadable'} onClick={acts ? () => onTap(m) : undefined}>
                 <span className="visually-hidden">{m.mine ? 'You' : partner}: </span>
                 {m.reply && (answered

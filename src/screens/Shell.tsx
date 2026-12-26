@@ -715,7 +715,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
                       <span className="row-name">{c.partner_username}</span>
                       {at && <time className="row-time" dateTime={at}>{when(at)}</time>}
                       <span className="row-text">{previewText(c)}</span>
-                      {n > 0 && <span className="count" aria-label={`${n} unread`}>{n > 99 ? '99+' : n}</span>}
+                      {n > 0 && <span key={n} className="count" aria-label={`${n} unread`}>{n > 99 ? '99+' : n}</span>}
                     </button>
                   </li>
                 )
