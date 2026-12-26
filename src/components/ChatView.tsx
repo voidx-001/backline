@@ -3,6 +3,7 @@ import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer, X } from 'lucide-react'
 import type { PeerState } from '../lib/local'
 import type { Room } from '../lib/rooms'
 import type { Reactions } from '../lib/reactions'
+import Block from './Block'
 import Composer from './Composer'
 import Thread, { type ChatMsg } from './Thread'
 
@@ -87,6 +88,7 @@ export default function ChatView({
       <header className="chat-head">
         <button type="button" className="icon-btn back" aria-label="Back to chats" onClick={onBack}><ArrowLeft aria-hidden="true" /></button>
         <button type="button" className="chat-who" onClick={onInfo} disabled={state !== 'ready'}>
+          <Block name={partner} room={room} className="block-sm" />
           <span className="chat-name">{partner}</span>
           {peer === 'verified' && <BadgeCheck role="img" aria-label="Verified" />}
         </button>
