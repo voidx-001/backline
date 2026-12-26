@@ -50,10 +50,11 @@ export default function Thread({ msgs, partner, now, onRetry }: { msgs: ChatMsg[
             </p>
             {m.status === 'failed'
               ? <button type="button" className="retry" onClick={() => onRetry(m)}><RotateCcw aria-hidden="true" />Not sent. Try again</button>
-              : (end || m.expires_at || m.odd) && (
+              : (end || m.expires_at || m.odd || m.written) && (
                 <p className="meta">
                   {m.status === 'sending' ? 'Sending' : <time dateTime={m.created_at}>{clock(m.created_at)}</time>}
                   {m.odd && <span title="Sent with an older key this device hasn’t seen before">Older key</span>}
+                  {m.written && <span title="The server gives a different time for this message">Written {new Date(m.written).toLocaleDateString([], { day: 'numeric', month: 'short' })}, {clock(m.written)}</span>}
                   {m.expires_at && <span><Timer aria-hidden="true" />{timeLeft(m.expires_at, now)}</span>}
                 </p>
               )}

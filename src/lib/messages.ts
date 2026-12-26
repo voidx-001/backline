@@ -7,9 +7,12 @@ import { canonicalKey, decryptText, encryptText } from './crypto'
 export { contactError as chatError }
 
 export type Row = { id: string; sender: string; ciphertext: string; iv: string; created_at: string; expires_at: string | null }
-export type Msg = { id: string; mine: boolean; text: string; ok: boolean; /** from a key this device has never seen */ odd?: boolean; created_at: string; expires_at: string | null }
+export type Msg = { id: string; mine: boolean; text: string; ok: boolean; /** from a key this device has never seen */ odd?: boolean; /** when the sender's phone says it was written, if the server says something very different */ written?: string; /** never the same twice, so a repeat is a copy */ iv?: string; created_at: string; expires_at: string | null }
 
 // ---- messages ----
+
+const CLOCKS = 2 * 3_600_000 // phones can be a little wrong, not by hours
+export const context = (conv: string, sender: string) => `chat:${conv}:${sender}`
 
 export async function conversationTimer(conv: string) {
   const { data, error } = await supabase.from('conversations').select('disappear_seconds').eq('id', conv).single()
@@ -39,22 +42,31 @@ export async function latestMessage(conv: string, partner: string, me: string): 
   if (error) throw error
   const row = (data as Row[] | null)?.[0]
   if (!row) return null
-  return decryptRow(row, me, partner, await chatRing(me, partner))
+  return decryptRow(row, conv, me, partner, await chatRing(me, partner))
 }
 
-export async function decryptRow(row: Row, me: string, partner: string, ring: Ring): Promise<Msg> {
-  const base = { id: row.id, mine: row.sender === me, created_at: row.created_at, expires_at: row.expires_at }
+export async function decryptRow(row: Row, conv: string, me: string, partner: string, ring: Ring): Promise<Msg> {
+  const base = { id: row.id, iv: row.iv, mine: row.sender === me, created_at: row.created_at, expires_at: row.expires_at }
   for (const { peer, key } of ring.all) {
-    let text: string
-    try { text = await decryptText(key, row.ciphertext, row.iv) } catch { continue }
+    let text: string, at: number | null
+    try { ({ text, at } = await decryptText(key, row.ciphertext, row.iv, context(conv, row.sender))) } catch { continue }
     const expected = base.mine || (ring.theirs && canonicalKey(ring.theirs) === peer) || knownKeys(me, partner).includes(peer)
-    return { ...base, text, ok: true, odd: !expected }
+    const written = at !== null && Math.abs(at - new Date(row.created_at).getTime()) > CLOCKS ? new Date(at).toISOString() : undefined
+    return { ...base, text, ok: true, odd: !expected, written }
   }
-  return { ...base, text: 'Can’t open this message. It was locked with an older key.', ok: false }
+  return { ...base, text: 'Can’t open this message. It was locked with an older key, or changed on the way.', ok: false }
 }
 
-export async function sendEncrypted(conv: string, key: CryptoKey, text: string) {
-  const { ciphertext, iv } = await encryptText(key, text)
+export const isCopy = (m: Msg, others: Msg[]) => !!m.iv && others.some((x) => x.iv === m.iv && x.id !== m.id)
+
+/** A chat's history, oldest first, without copies of the same message. */
+export async function decryptRows(rows: Row[], conv: string, me: string, partner: string, ring: Ring) {
+  const all = await Promise.all(rows.map((r) => decryptRow(r, conv, me, partner, ring)))
+  return all.filter((m, i) => !isCopy(m, all.slice(0, i)))
+}
+
+export async function sendEncrypted(conv: string, me: string, key: CryptoKey, text: string) {
+  const { ciphertext, iv } = await encryptText(key, text, context(conv, me))
   const { data, error } = await supabase.rpc('send_message', { conv, ct: ciphertext, iv_b64: iv })
   if (error) throw error
   return data as string
