@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react'
 import { ArrowDown, ArrowLeft, BadgeCheck, Info, Timer, X } from 'lucide-react'
 import type { PeerState } from '../lib/local'
 import type { Room } from '../lib/rooms'
@@ -8,6 +8,8 @@ import Composer from './Composer'
 import Thread, { type ChatMsg } from './Thread'
 
 export type LoadState = 'loading' | 'ready' | 'error'
+
+const STANDALONE = () => window.matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
 
 export default function ChatView({
   partner, room, question, msgs, newFrom, reactions, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onReact, onRetry, onReload, onBack, onInfo, onAcceptKey,
@@ -83,8 +85,46 @@ export default function ChatView({
 
   const fresh = place !== 'end' && !!last && !last.mine && last.id !== seen
 
+  // From the Home Screen there's no browser back gesture, so a swipe from the left edge goes back to the chats.
+  // (In a browser tab the browser's own swipe already does it, through the back button handling.)
+  const edge = useRef<{ x: number; y: number; on: boolean } | null>(null)
+  const section = useRef<HTMLElement>(null)
+  function edgeStart(e: ReactPointerEvent) {
+    if (e.pointerType !== 'touch' || e.clientX > 28 || !STANDALONE() || window.matchMedia('(min-width: 60rem)').matches) return
+    edge.current = { x: e.clientX, y: e.clientY, on: false }
+  }
+  function edgeMove(e: ReactPointerEvent) {
+    const d = edge.current
+    const el = section.current
+    if (!d || !el) return
+    const dx = e.clientX - d.x
+    if (!d.on) {
+      if (Math.abs(e.clientY - d.y) > 12 && Math.abs(e.clientY - d.y) > dx) { edge.current = null; return }
+      if (dx < 8) return
+      d.on = true
+      el.setPointerCapture(e.pointerId)
+      el.closest('.app')?.setAttribute('data-peek', '')
+      el.classList.add('dragging')
+    }
+    el.style.transform = `translateX(${Math.max(0, dx)}px)`
+  }
+  function edgeEnd(e: ReactPointerEvent) {
+    const d = edge.current
+    const el = section.current
+    edge.current = null
+    if (!d?.on || !el) return
+    el.classList.remove('dragging')
+    const gone = e.clientX - d.x > el.clientWidth * 0.3
+    el.style.transform = gone ? 'translateX(100%)' : ''
+    let done = false
+    const settle = () => { if (done) return; done = true; el.closest('.app')?.removeAttribute('data-peek'); if (gone) onBack() }
+    el.addEventListener('transitionend', settle, { once: true })
+    setTimeout(settle, 320) // no transition with Reduce Motion, or when it hardly moved
+  }
+
   return (
-    <section className="chat room" data-room={room} aria-label={`Chat with @${partner}`}>
+    <section ref={section} className="chat room" data-room={room} aria-label={`Chat with @${partner}`}
+      onPointerDown={edgeStart} onPointerMove={edgeMove} onPointerUp={edgeEnd} onPointerCancel={edgeEnd}>
       <header className="chat-head">
         <button type="button" className="icon-btn back" aria-label="Back to chats" onClick={onBack}><ArrowLeft aria-hidden="true" /></button>
         <button type="button" className="chat-who" onClick={onInfo} disabled={state !== 'ready'}>
@@ -125,7 +165,7 @@ export default function ChatView({
           </div>
         )}
         {state === 'ready' && msgs.length > 0 && (
-          <Thread msgs={msgs} partner={partner} now={now} newFrom={newFrom} onRetry={onRetry} actions={{ reactions, onReact, onReply: (m) => setReply(m.id) }} />
+          <Thread key={partner} msgs={msgs} partner={partner} now={now} newFrom={newFrom} onRetry={onRetry} actions={{ reactions, onReact, onReply: (m) => setReply(m.id) }} />
         )}
         {typing && <p className="typing" role="status"><span className="visually-hidden">{partner} is typing</span><i /><i /><i /></p>}
       </div>
