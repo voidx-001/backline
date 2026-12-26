@@ -8,11 +8,13 @@ import Thread, { type ChatMsg } from './Thread'
 export type LoadState = 'loading' | 'ready' | 'error'
 
 export default function ChatView({
-  partner, room, msgs, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onRetry, onReload, onBack, onInfo, onAcceptKey,
+  partner, room, msgs, newFrom, state, typing, peer, hasKey, timer, now, getDraft, onDraft, onSend, onRetry, onReload, onBack, onInfo, onAcceptKey,
 }: {
   partner: string
   room: Room
   msgs: ChatMsg[]
+  /** where the new messages start, if there are any */
+  newFrom: string | null
   state: LoadState
   typing: boolean
   peer: PeerState | null
@@ -29,7 +31,9 @@ export default function ChatView({
   /** they've read the key warning and want to carry on */
   onAcceptKey: () => void
 }) {
-  const [away, setAway] = useState(false)
+  const [place, setPlace] = useState<'end' | 'near' | 'far'>('end')
+  const [seen, setSeen] = useState<string>() // the newest message last time they were at the end
+  const placed = useRef(false)
   const scroller = useRef<HTMLDivElement>(null)
   const atEnd = useRef(true)
   const last = msgs.at(-1)
@@ -37,15 +41,28 @@ export default function ChatView({
   // Stay at the newest message unless the reader has scrolled up. Your own message always scrolls.
   useLayoutEffect(() => {
     const el = scroller.current
-    if (el && (atEnd.current || last?.status === 'sending')) el.scrollTop = el.scrollHeight
+    if (!el) return
+    if (state === 'ready' && !placed.current) {
+      placed.current = true
+      el.scrollTop = el.scrollHeight
+      // More new messages than fit: start at the first one, not the last.
+      const line = el.querySelector('.new-line')
+      const above = line ? el.getBoundingClientRect().top + 24 - line.getBoundingClientRect().top : 0
+      if (above > 0) el.scrollTop -= above
+      return
+    }
+    if ((atEnd.current || last?.status === 'sending')) el.scrollTop = el.scrollHeight
   }, [last?.id, last?.status, typing, state])
 
   function onScroll() {
     const el = scroller.current!
     const gap = el.scrollHeight - el.scrollTop - el.clientHeight
     atEnd.current = gap < 80
-    setAway(gap > 300)
+    setPlace(gap < 80 ? 'end' : gap > 300 ? 'far' : 'near')
+    if (gap < 80) setSeen(last?.id)
   }
+
+  const fresh = place !== 'end' && !!last && !last.mine && last.id !== seen
 
   return (
     <section className="chat room" data-room={room} aria-label={`Chat with @${partner}`}>
@@ -86,15 +103,15 @@ export default function ChatView({
           </div>
         )}
         {state === 'ready' && msgs.length > 0 && (
-          <Thread msgs={msgs} partner={partner} now={now} onRetry={onRetry} />
+          <Thread msgs={msgs} partner={partner} now={now} newFrom={newFrom} onRetry={onRetry} />
         )}
         {typing && <p className="typing" role="status"><span className="visually-hidden">{partner} is typing</span><i /><i /><i /></p>}
       </div>
 
       <Composer label={`Message @${partner}`} disabled={state !== 'ready' || !hasKey} initial={getDraft()} onText={onDraft} onSend={onSend}>
-        {away && (
-          <button type="button" className="icon-btn to-end" aria-label="Jump to newest message"
-            onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}><ArrowDown aria-hidden="true" /></button>
+        {(fresh || place === 'far') && (
+          <button type="button" className={fresh ? 'btn btn-small to-end to-new' : 'icon-btn to-end'} aria-label={fresh ? undefined : 'Jump to newest message'}
+            onClick={() => scroller.current?.scrollTo({ top: scroller.current.scrollHeight, behavior: 'smooth' })}>{fresh && 'New messages'}<ArrowDown aria-hidden="true" /></button>
         )}
       </Composer>
     </section>

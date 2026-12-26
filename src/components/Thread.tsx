@@ -29,14 +29,21 @@ function timeLeft(iso: string, now: number) {
 const isBigEmoji = (t: string) => t.length <= 40 && EMOJI.test(t) &&
   [...new Intl.Segmenter().segment(t.replace(/\s/g, ''))].length <= 3
 
-export default function Thread({ msgs, partner, now, onRetry }: { msgs: ChatMsg[]; partner: string; now: number; onRetry: (m: ChatMsg) => void }) {
+export default function Thread({ msgs, partner, now, newFrom, onRetry }: {
+  msgs: ChatMsg[]
+  partner: string
+  now: number
+  /** the first message they haven't seen: a line goes above it */
+  newFrom?: string | null
+  onRetry: (m: ChatMsg) => void
+}) {
   return (
     <ol className="thread">
       {msgs.map((m, i) => {
         const prev = msgs[i - 1]
         const next = msgs[i + 1]
         const newDay = !prev || new Date(prev.created_at).toDateString() !== new Date(m.created_at).toDateString()
-        const joins = (a?: ChatMsg, b?: ChatMsg) => !!a && !!b && a.mine === b.mine &&
+        const joins = (a?: ChatMsg, b?: ChatMsg) => !!a && !!b && a.mine === b.mine && b.id !== newFrom &&
           new Date(a.created_at).toDateString() === new Date(b.created_at).toDateString() &&
           new Date(b.created_at).getTime() - new Date(a.created_at).getTime() < GROUP_MS
         const first = !joins(prev, m)
@@ -45,6 +52,7 @@ export default function Thread({ msgs, partner, now, onRetry }: { msgs: ChatMsg[
         return (
           <li key={m.id} className={`msg ${m.mine ? 'mine' : 'theirs'}${first ? ' first' : ''}${end ? ' end' : ''}${m.status ? ` ${m.status}` : ''}`}>
             {newDay && <p className="day">{dayLabel(m.created_at)}</p>}
+            {m.id === newFrom && <p className="new-line">New messages</p>}
             <p className={big ? 'emoji' : m.ok ? 'bubble' : 'bubble unreadable'}>
               <span className="visually-hidden">{m.mine ? 'You' : partner}: </span>{m.text}
             </p>
