@@ -7,7 +7,18 @@ export function getTheme(): Theme {
   return t === 'light' || t === 'dark' ? t : 'auto'
 }
 
+/** The browser bar and iPhone status bar colour: the paper colour of the scheme in use (src/tokens.css). */
+const BAR = { light: '#fbf9f8', dark: '#100f0e' }
+
+function syncBar(t: Theme) {
+  document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
+    const own = m.media.includes('dark') ? 'dark' : 'light'
+    m.content = BAR[t === 'auto' ? own : t]
+  })
+}
+
 export function applyTheme(t: Theme) {
+  syncBar(t)
   if (t === 'auto') {
     delete document.documentElement.dataset.theme
     localStorage.removeItem(KEY)

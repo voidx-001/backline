@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useState } from 'react'
 import Boot from './screens/Boot'
 import Ask from './screens/Ask'
 import Auth from './screens/Auth'
@@ -11,6 +11,7 @@ import { contactError } from './lib/contacts'
 import { useAsk } from './lib/ask'
 import { closeCrowd, useCrowd } from './lib/crowd'
 import { keyState, type KeyState } from './lib/identity'
+import { setSplash } from './lib/splash'
 
 type Keys = { uid: string; state: KeyState | null; notice: string }
 
@@ -31,6 +32,10 @@ export default function App() {
   }, [uid])
   useEffect(() => check(false), [check])
   const recheck = useCallback(() => check(true), [check])
+
+  // The splash stays up exactly while Boot would show, and goes the moment another screen has rendered.
+  const booting = supabaseConfigured && (loading || (!!session && keys?.uid !== uid))
+  useLayoutEffect(() => setSplash(booting), [booting])
 
   if (!supabaseConfigured) return <div className="note"><h1>Backline isn’t connected</h1><p>Supabase isn’t configured. Create .env.local first.</p></div>
   if (loading) return <Boot />
