@@ -23,12 +23,14 @@ import { clearInvite, useInvite } from '../lib/invite'
 import { openCrowd, startsWhen, useCrowd, useCrowdNight } from '../lib/crowd'
 import { evidence, reportChat } from '../lib/report'
 import { refreshPush } from '../lib/push'
-import { checkPeer, markReadNow, setVerified, type PeerState } from '../lib/local'
+import { checkPeer, markRead, setVerified, type PeerState } from '../lib/local'
 
 type Toast = { id: number; text: string; open?: Conversation; sticky?: boolean }
 type Peer = { key: string | null; state: PeerState | null }
 
 const NO_PEER: Peer = { key: null, state: null }
+const time = (m: { created_at: string }) => new Date(m.created_at).getTime()
+const onScreen = () => document.visibilityState === 'visible'
 const isLive = (m: Msg, now: number) => !m.expires_at || new Date(m.expires_at).getTime() > now
 
 /** Before there are any chats: your own room, with the one thing to do in it. */
@@ -40,6 +42,16 @@ function MyRoom({ username, accepting, onAccepting }: { username: string; accept
       <InviteCard username={username} accepting={accepting} onAccepting={onAccepting} />
     </section>
   )
+}
+
+/** What the server has, around anything only this device knows about: older messages, and ones still being sent. */
+function mergeHistory(shown: ChatMsg[], history: Msg[]): ChatMsg[] {
+  const have = new Set(shown.map((m) => m.id))
+  if (history.every((m) => have.has(m.id))) return shown
+  const ids = new Set(history.map((m) => m.id))
+  const rest = shown.filter((m) => !ids.has(m.id))
+  const older = (m: ChatMsg) => !m.status && time(m) < time(history[0])
+  return [...rest.filter(older), ...history, ...rest.filter((m) => !older(m))]
 }
 
 function when(iso: string) {
@@ -98,6 +110,10 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const opening = useRef(0)
   const ready = useRef(false)
   const queued = useRef<Row[]>([])
+  const newestShown = useRef<string | null>(null) // server time of the friend's newest message in the open chat
+  const catching = useRef(false)
+  const behind = useRef(false) // the last catch-up didn't finish, so the next poll must do it
+  const timer = useRef<number | null>(null) // the disappearing timer this screen is showing
   const drafts = useRef<Record<string, string>>({})
   const channel = useRef<RealtimeChannel | null>(null)
   const typingTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
@@ -137,11 +153,57 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     } catch { /* the list still works without a preview, and the next poll tries again */ }
   }, [me])
 
+  /** Call after putting messages in the open chat. They only count as read while the page is actually visible. */
+  const markSeen = useCallback((shown: Msg[] = []) => {
+    const conv = chatRef.current?.conversation_id
+    for (const m of shown) if (!m.mine && (!newestShown.current || time(m) >= new Date(newestShown.current).getTime())) newestShown.current = m.created_at
+    if (!conv || !ready.current || !onScreen()) return
+    if (newestShown.current) markRead(me, conv, newestShown.current)
+    unreadRef.current = { ...unreadRef.current, [conv]: 0 }
+    setUnread(unreadRef.current)
+  }, [me])
+
+  const showTimer = useCallback((secs: number | null) => { timer.current = secs; setVanish(secs) }, [])
+
+  /** Ask the server for a chat's timer. If the open chat was showing something else, correct it and say so. */
+  const syncTimer = useCallback(async (c: Conversation) => {
+    const secs = await conversationTimer(c.conversation_id)
+    if (chatRef.current?.conversation_id === c.conversation_id && ready.current && secs !== timer.current) {
+      say(secs === null ? 'Disappearing messages are now off in this chat' : `Disappearing messages are ${timer.current === null ? 'now on' : 'on a new timer'} in this chat`)
+      showTimer(secs)
+    }
+    return secs
+  }, [say, showTimer])
+
+  /** Live updates stop while a phone sleeps and aren't sent again, so fetch whatever the open chat missed. */
+  const catchUp = useCallback(async () => {
+    const c = chatRef.current
+    if (!c || !ready.current) return
+    if (catching.current) { behind.current = true; return }
+    catching.current = true
+    behind.current = false
+    const token = opening.current
+    try {
+      const [keys, rows] = await Promise.all([refreshRing(c), loadRows(c.conversation_id), syncTimer(c)])
+      const history = await Promise.all(rows.map((r) => decryptRow(r, me, c.partner_username, keys)))
+      if (token !== opening.current) return
+      const last = history.at(-1)
+      if (last && !last.ok && (await keyState(me, true).catch(() => null))?.kind === 'locked') { onStaleKey(); return }
+      if (token !== opening.current) return
+      setMsgs((l) => mergeHistory(l, history))
+      if (last) setPreviews((p) => { const p0 = p[c.conversation_id]; return p0 && time(p0) > time(last) ? p : { ...p, [c.conversation_id]: last } })
+      markSeen(history)
+    } catch { behind.current = true } finally { catching.current = false }
+  }, [me, refreshRing, syncTimer, markSeen, onStaleKey])
+
   const refresh = useCallback(async () => {
     try {
       const list = await myConversations()
       const open = chatRef.current?.conversation_id
-      const counts = await Promise.all(list.map((c) => (c.conversation_id === open ? 0 : unreadCount(me, c.conversation_id))))
+      const counts = await Promise.all(list.map((c) => unreadCount(me, c.conversation_id)))
+      const at = list.findIndex((c) => c.conversation_id === open)
+      if (counts[at] > 0 || behind.current) void catchUp() // the open chat is missing something
+      if (counts[at] && onScreen()) counts[at] = 0
       const before = unreadRef.current
       convsRef.current = list
       unreadRef.current = Object.fromEntries(list.map((c, i) => [c.conversation_id, counts[i]]))
@@ -161,7 +223,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setListError(contactError(e))
       return null
     }
-  }, [me, say, loadPreview])
+  }, [me, say, loadPreview, catchUp])
 
   useEffect(() => {
     if (started.current) return // StrictMode runs effects twice in dev
@@ -184,6 +246,19 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       if (channel.current) supabase.removeChannel(channel.current)
     }
   }, [refresh])
+
+  // Back from sleep, another tab or no signal: get up to date now instead of at the next poll.
+  const wake = useCallback(() => {
+    if (!onScreen()) return
+    markSeen()
+    void catchUp()
+    void refresh()
+  }, [markSeen, catchUp, refresh])
+  useEffect(() => {
+    document.addEventListener('visibilitychange', wake)
+    window.addEventListener('online', wake)
+    return () => { document.removeEventListener('visibilitychange', wake); window.removeEventListener('online', wake) }
+  }, [wake])
 
   // Tab title shows the total unread.
   useEffect(() => {
@@ -226,8 +301,11 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           }
           if (chatRef.current?.conversation_id !== row.conversation_id) return
           addMsg(row.conversation_id, m)
-          markReadNow(me, open.conversation_id)
           setTyping(false)
+          markSeen([m])
+          if (onScreen()) return
+          unreadRef.current = { ...unreadRef.current, [row.conversation_id]: (unreadRef.current[row.conversation_id] ?? 0) + 1 }
+          setUnread(unreadRef.current)
           return
         }
         const c = convsRef.current.find((x) => x.conversation_id === row.conversation_id)
@@ -237,25 +315,26 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         void loadPreview(c)
         if (open) say(`New message from @${c.partner_username}`, { open: c })
       })
-      .subscribe()
+      .subscribe((status) => { if (status === 'SUBSCRIBED') void catchUp() }) // also after every reconnect
     return () => { supabase.removeChannel(ch) }
-  }, [me, addMsg, say, refresh, loadPreview, refreshRing, onStaleKey])
+  }, [me, addMsg, say, refresh, loadPreview, refreshRing, catchUp, markSeen, onStaleKey])
 
   // ---------- chat ----------
 
   const leave = useCallback(() => {
     if (channel.current) supabase.removeChannel(channel.current)
     channel.current = null
-    if (chatRef.current && ready.current) markReadNow(me, chatRef.current.conversation_id)
     opening.current++
     chatRef.current = null
     ring.current = null
     ready.current = false
+    newestShown.current = null
+    behind.current = false
     clearTimeout(typingTimer.current)
     setTyping(false)
     setPanel(null)
     setChat(null)
-  }, [me])
+  }, [])
 
   // The phone's back button leaves the chat instead of the app.
   useEffect(() => {
@@ -275,14 +354,14 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     setChat(c)
     setMsgs([])
     setPeer(NO_PEER)
-    setVanish(null)
+    showTimer(null)
     setLoadState('loading')
     setToast((t) => (t?.sticky ? t : null))
     if (!history.state?.chat) history.pushState({ chat: true }, '')
     try {
       const keys = await chatRing(me, c.partner_username)
       const { theirs } = keys
-      const [timer, rows] = await Promise.all([conversationTimer(c.conversation_id), loadRows(c.conversation_id)])
+      const [secs, rows] = await Promise.all([conversationTimer(c.conversation_id), loadRows(c.conversation_id)])
       const decoded = await Promise.all(rows.map((r) => decryptRow(r, me, c.partner_username, keys)))
       // Anything that arrived live while the history was loading.
       while (queued.current.length && !stale()) {
@@ -293,13 +372,11 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       ring.current = keys
       ready.current = true
       setPeer({ key: theirs, state: theirs ? checkPeer(me, c.partner_username, theirs) : null })
-      setVanish(timer)
+      showTimer(secs)
       setMsgs(decoded)
       setPreviews((p) => ({ ...p, [c.conversation_id]: decoded.at(-1) ?? null }))
       setLoadState('ready')
-      markReadNow(me, c.conversation_id)
-      unreadRef.current = { ...unreadRef.current, [c.conversation_id]: 0 }
-      setUnread(unreadRef.current)
+      markSeen(decoded)
 
       // "is typing" goes over a live broadcast. Nothing is stored.
       channel.current = supabase.channel(`typing:${c.conversation_id}`)
@@ -311,24 +388,29 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
         .on('broadcast', { event: 'room' }, ({ payload }) => {
           if (isRoom(payload?.room)) setRooms((r) => ({ ...r, [c.conversation_id]: payload.room }))
         })
+        // Only a nudge: the timer itself always comes from the server.
+        .on('broadcast', { event: 'timer' }, () => { void syncTimer(c).catch(() => {}) })
         .subscribe()
     } catch {
       if (!stale()) setLoadState('error')
     }
   }
 
-  async function deliver(c: Conversation, had: Ring, m: ChatMsg, timer: number | null) {
+  async function deliver(c: Conversation, had: Ring, m: ChatMsg, hadTimer: number | null) {
     const conv = c.conversation_id
     const mark = (patch: Partial<ChatMsg>) => setMsgs((l) => l.map((x) => (x.id === m.id ? { ...x, ...patch } : x)))
     try {
       // Never lock a message to a key the person hasn't been told about: stop, show the warning, let them retry.
-      const now = await refreshRing(c)
+      const [now, secs] = await Promise.all([refreshRing(c), syncTimer(c)])
       if (now.theirs !== had.theirs || !now.current) throw new Error(`${c.partner_username}’s key changed. Open the chat to check.`)
+      // The same goes for a message they expect to disappear sooner than it now would.
+      if (hadTimer !== null && (secs === null || secs > hadTimer)) throw new Error(`The disappearing timer in your chat with ${c.partner_username} changed.`)
       const id = await sendEncrypted(conv, now.current, m.text)
       const sent = {
         id, created_at: new Date().toISOString(),
-        expires_at: timer ? new Date(Date.now() + timer * 1000).toISOString() : null,
+        expires_at: secs ? new Date(Date.now() + secs * 1000).toISOString() : null,
       }
+      setMsgs((l) => l.filter((x) => x.id !== id)) // a catch-up may have fetched it already
       mark({ ...sent, status: undefined })
       setPreviews((p) => ({ ...p, [conv]: { ...m, ...sent } }))
     } catch (e) {
@@ -375,6 +457,13 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       setRooms((r) => ({ ...r, [c.conversation_id]: before }))
       throw e
     }
+  }
+
+  async function retime(c: Conversation, secs: number | null) {
+    await setTimer(c.conversation_id, secs)
+    if (chatRef.current?.conversation_id !== c.conversation_id) return
+    showTimer(secs)
+    channel.current?.send({ type: 'broadcast', event: 'timer', payload: {} })
   }
 
   const wanted = useRef(openWith)
@@ -505,7 +594,7 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
       {panel === 'info' && chat && (
         <ChatInfo me={me} partner={chat.partner_username} room={roomOf(chat)} theirKey={peer.key} peer={peer.state} timer={vanish}
           onRoom={(r) => repaint(chat, r)}
-          onTimer={async (secs) => { await setTimer(chat.conversation_id, secs); setVanish(secs) }}
+          onTimer={(secs) => retime(chat, secs)}
           onVerified={(ok) => {
             if (!peer.key) return
             setVerified(me, chat.partner_username, peer.key, ok)
