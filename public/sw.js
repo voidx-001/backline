@@ -1,6 +1,8 @@
 // Backline service worker: opens fast and starts offline. Never touches Supabase
 // (other origin), so messages and keys are never cached here.
 const CACHE = 'backline-v3'
+// Safari, and every browser on iPhone and iPad (they all run on Safari's engine).
+const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent)
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(['/', '/manifest.webmanifest', '/icon-192.png'])))
@@ -47,10 +49,12 @@ self.addEventListener('push', (e) => {
   try { d = { ...d, ...e.data.json() } } catch { /* keep default */ }
   e.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((cs) => {
-      // If the app is open and visible, the in-app unread count already tells them.
-      if (cs.some((c) => c.visibilityState === 'visible')) return
+      // If the app is open and visible, the in-app unread count already tells them. Safari still has
+      // to show something: after three pushes without an alert it cancels the subscription.
+      const open = cs.some((c) => c.visibilityState === 'visible')
+      if (open && !SAFARI) return
       return self.registration.showNotification(d.title, {
-        body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'backline-msg', renotify: true,
+        body: d.body, icon: '/icon-192.png', badge: '/icon-192.png', tag: 'backline-msg', renotify: !open, silent: open,
       })
     }),
   )

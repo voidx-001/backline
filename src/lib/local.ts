@@ -10,21 +10,24 @@ const set = (k: string, v: unknown) => localStorage.setItem(k, JSON.stringify(v)
 
 // ---- trust: remember each friend's key so a change can't go unnoticed ----
 
-type Trust = { key: string; verified: boolean; /** keys they had before */ past?: string[] }
+type Trust = { key: string; verified: boolean; /** keys they had before */ past?: string[]; /** the key changed and the person hasn't dealt with the warning */ changed?: boolean }
 export type PeerState = 'new' | 'unverified' | 'verified' | 'changed'
 
 const trustKey = (me: string, peer: string) => `backline:trust:${me}:${peer}`
 
+/** Says 'changed' every time until the person compares numbers or dismisses the warning. */
 export function checkPeer(me: string, peer: string, theirPublic: string): PeerState {
   const cur = canonicalKey(theirPublic)
   const saved = get<Trust>(trustKey(me, peer))
   if (!saved) { set(trustKey(me, peer), { key: cur, verified: false }); return 'new' }
-  if (saved.key !== cur) { set(trustKey(me, peer), { key: cur, verified: false, past: [...(saved.past ?? []), saved.key] }); return 'changed' }
+  if (saved.key !== cur) { set(trustKey(me, peer), { key: cur, verified: false, past: [...(saved.past ?? []), saved.key], changed: true }); return 'changed' }
+  if (saved.changed) return 'changed'
   return saved.verified ? 'verified' : 'unverified'
 }
 
+/** Also settles a key change: they compared numbers, or chose to carry on without. */
 export function setVerified(me: string, peer: string, theirPublic: string, verified: boolean) {
-  set(trustKey(me, peer), { ...get<Trust>(trustKey(me, peer)), key: canonicalKey(theirPublic), verified })
+  set(trustKey(me, peer), { ...get<Trust>(trustKey(me, peer)), key: canonicalKey(theirPublic), verified, changed: false })
 }
 
 /** Every key this device has seen a friend use. */
