@@ -1,7 +1,7 @@
 {
   "name": "Backline",
   "short_name": "Backline",
-  "description": "Private chats with no phone number and no email. End-to-end encrypted.",
+  "description": "Private chats with just a username and a password. End-to-end encrypted.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
