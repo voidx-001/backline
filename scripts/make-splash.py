@@ -23,7 +23,8 @@ OUT = os.path.join(ROOT, 'public/splash')
 # Same values as src/tokens.css (--color-paper, --color-ink) and public/favicon.svg.
 PAPER = {'light': '#fcfcfd', 'dark': '#0b0b0d'}
 INK = {'light': '#181614', 'dark': '#f0eeec'}
-ICON = ('#a42e13', '#741b06', '#fff0ec')
+ICON = ('#0b0b0d', '#33333b', '#69e2b2')  # base, their bubble, my bubble (pine)
+ICON_EDGE = '#2c2c33'
 
 # Layout in CSS px, shared with the #splash rules in index.html.
 ICON_PX = 88
@@ -78,7 +79,8 @@ def draw_icon(size):
     """public/favicon.svg, drawn 4x larger then scaled down for smooth edges."""
     s = size * 4 / 100
     im = Image.new('RGBA', (size * 4, size * 4), (0, 0, 0, 0)); d = ImageDraw.Draw(im)
-    rrect(d, (0, 0, 100 * s, 100 * s), (22 * s,) * 4, ICON[0])
+    rrect(d, (0, 0, 100 * s, 100 * s), (22 * s,) * 4, ICON_EDGE)
+    rrect(d, (1.5 * s, 1.5 * s, 98.5 * s, 98.5 * s), (20.5 * s,) * 4, ICON[0])
     rrect(d, (19 * s, 27 * s, 69 * s, 51 * s), (12 * s, 12 * s, 12 * s, 6 * s), ICON[1])
     rrect(d, (34 * s, 55 * s, 81 * s, 73 * s), (9 * s, 12 * s, 6 * s, 9 * s), ICON[2])
     return im.resize((size, size), Image.LANCZOS)

@@ -1,6 +1,6 @@
 // Backline service worker: opens instantly from what it saved, and starts offline. Never touches Supabase
 // (other origin), so messages and keys are never cached here.
-const CACHE = 'backline-v4'
+const CACHE = 'backline-v5'
 // Safari, and every browser on iPhone and iPad (they all run on Safari's engine).
 const SAFARI = /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Android/.test(navigator.userAgent)
 
