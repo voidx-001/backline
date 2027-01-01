@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react'
 import type { RealtimeChannel, Session } from '@supabase/supabase-js'
-import { MessageCircleQuestionMark, Plus, X } from 'lucide-react'
+import { MessageCircleQuestionMark, Plus, Search, X } from 'lucide-react'
 import AskFriend from '../components/AskFriend'
 import ChatInfo from '../components/ChatInfo'
 import ChatView, { type LoadState } from '../components/ChatView'
@@ -31,6 +31,7 @@ import { refreshPush } from '../lib/push'
 import { checkPeer, markRead, NOTHING_READ, setVerified, type PeerState } from '../lib/local'
 
 type Toast = { id: number; text: string; open?: Conversation; sticky?: boolean }
+type Filter = 'all' | 'unread' | 'questions'
 type Peer = { key: string | null; state: PeerState | null }
 
 const NO_PEER: Peer = { key: null, state: null }
@@ -87,6 +88,8 @@ function mergeHistory(shown: ChatMsg[], history: Msg[]): ChatMsg[] {
 
 const turnText = (t: Turn | undefined) => (t?.state === 'turn' ? 'Answered your question. Your turn' : t?.state === 'ready' ? 'You both answered. Take a look' : '')
 
+const isToday = (iso: string) => new Date(iso).setHours(0, 0, 0, 0) === new Date().setHours(0, 0, 0, 0)
+
 function when(iso: string) {
   const d = new Date(iso)
   const days = (new Date().setHours(0, 0, 0, 0) - new Date(iso).setHours(0, 0, 0, 0)) / 86_400_000
@@ -133,6 +136,8 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const [panel, setPanel] = useState<'new' | 'ask' | 'you' | 'info' | 'code' | 'report' | null>(null)
   const [recovery, setRecovery] = useState<RecoveryState | null>(null)
   const [toast, setToast] = useState<Toast | null>(null)
+  const [query, setQuery] = useState('')
+  const [filter, setFilter] = useState<Filter>('all')
   const invite = useInvite()
 
   const convsRef = useRef<Conversation[]>([])
@@ -645,6 +650,27 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
   const newest = (c: Conversation) => previews[c.conversation_id]?.created_at ?? c.created_at
   const sorted = convs && [...convs].sort((a, b) => newest(b).localeCompare(newest(a)))
 
+  // Search and the filter chips narrow the list; Today and Earlier split it.
+  const q = query.trim().replace(/^@/, '').toLowerCase()
+  const isUnread = (c: Conversation) => (unread[c.conversation_id] ?? 0) > 0
+  const isTurn = (c: Conversation) => !!turnText(turns?.[c.conversation_id])
+  const unreadCount = sorted?.filter(isUnread).length ?? 0
+  const turnCount = sorted?.filter(isTurn).length ?? 0
+  const narrowed = !!q || filter !== 'all'
+  const visible = sorted?.filter((c) => (!q || c.partner_username.toLowerCase().includes(q))
+    && (filter === 'all' || (filter === 'unread' ? isUnread(c) : isTurn(c))))
+  const groups = visible
+    ? [
+      { id: 'today', label: 'Today', items: visible.filter((c) => isToday(newest(c))) },
+      { id: 'earlier', label: 'Earlier', items: visible.filter((c) => !isToday(newest(c))) },
+    ].filter((g) => g.items.length)
+    : []
+  const chips: { id: Filter; label: string }[] = [
+    { id: 'all', label: 'All' },
+    { id: 'unread', label: unreadCount ? `Unread · ${unreadCount}` : 'Unread' },
+    ...(turnCount || filter === 'questions' ? [{ id: 'questions' as const, label: turnCount ? `Questions · ${turnCount}` : 'Questions' }] : []),
+  ]
+
   function previewText(c: Conversation) {
     const m = previews[c.conversation_id]
     const turn = turnText(turns?.[c.conversation_id])
@@ -659,16 +685,29 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
     <div className="app" data-chat={chat ? 'open' : undefined}>
       <aside className="sidebar">
         <header className="side-head">
-          <div className="side-title">
-            <h1>Chats</h1>
-            <span className="handle">@{username}</span>
-          </div>
-          <div className="side-tools">
-            <button type="button" className="icon-btn" aria-label="Add a friend" title="Add a friend" onClick={() => setPanel('new')}><Plus aria-hidden="true" /></button>
+          <div className="side-top">
+            <span className="brand" aria-hidden="true">backline<i /></span>
             <button type="button" className="me" aria-label="Your account and settings" onClick={() => setPanel('you')}>
-              <Block name={username} room={defaultRoom(username)} className="block-sm" />
+              <Block name={username} room={defaultRoom(username)} className="block-xs" />
+              <span className="handle">@{username}</span>
             </button>
           </div>
+          <h1>Chats</h1>
+          {!!sorted?.length && (
+            <div className="list-tools">
+              <label className="search">
+                <Search aria-hidden="true" />
+                <input type="search" placeholder="Search friends" aria-label="Search friends" value={query}
+                  autoCapitalize="none" autoCorrect="off" autoComplete="off" spellCheck={false} enterKeyHint="search"
+                  onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery('') }} />
+              </label>
+              <div className="chips" role="group" aria-label="Show">
+                {chips.map((f) => (
+                  <button key={f.id} type="button" className="chip" aria-pressed={filter === f.id} onClick={() => setFilter(f.id)}>{f.label}</button>
+                ))}
+              </div>
+            </div>
+          )}
         </header>
         <nav className="chat-list" aria-label="Chats">
           {listError && (
@@ -683,8 +722,8 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
               <button type="button" className="btn btn-small" onClick={() => setPanel('code')}>{recovery === 'unsaved' ? 'Save it' : 'Make one'}</button>
             </div>
           )}
-          <NightRow />
-          {onAsk && !!sorted?.length && (
+          {!narrowed && <NightRow />}
+          {onAsk && !!sorted?.length && !narrowed && (
             <button type="button" className="row ask-row" data-room="pine" onClick={onAsk}>
               <span className="ask-mark" aria-hidden="true"><MessageCircleQuestionMark /></span>
               <span className="row-name">Ask a friend</span>
@@ -695,9 +734,19 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
           {sorted?.length === 0 && (
             <MyRoom username={username} accepting={accepting} onAccepting={setAcceptingState} onAdd={() => setPanel('new')} onAsk={onAsk} />
           )}
-          {!!sorted?.length && (
-            <ul>
-              {sorted.map((c) => {
+          {!!sorted?.length && visible?.length === 0 && (
+            <div className="list-empty">
+              <p>{q ? `No friend called “${query.trim()}”` : filter === 'unread' ? 'All caught up. Nothing unread.' : 'No questions waiting on you.'}</p>
+              {q
+                ? <button type="button" className="btn btn-small" onClick={() => setPanel('new')}>Add a friend</button>
+                : <button type="button" className="btn btn-small" onClick={() => setFilter('all')}>Show all chats</button>}
+            </div>
+          )}
+          {groups.map((g) => (
+            <section key={g.id} className="list-group" aria-labelledby={`list-${g.id}`}>
+              <h2 id={`list-${g.id}`} className="list-label">{g.label}</h2>
+              <ul>
+              {g.items.map((c) => {
                 const n = unread[c.conversation_id] ?? 0
                 const lit = n > 0 || !!turnText(turns?.[c.conversation_id])
                 const m = previews[c.conversation_id]
@@ -720,9 +769,13 @@ export default function Shell({ session, notice, openWith, onStaleKey }: { sessi
                   </li>
                 )
               })}
-            </ul>
-          )}
+              </ul>
+            </section>
+          ))}
         </nav>
+        {!!sorted?.length && (
+          <button type="button" className="fab" aria-label="Add a friend" title="Add a friend" onClick={() => setPanel('new')}><Plus aria-hidden="true" /></button>
+        )}
       </aside>
 
       <main className="main">
